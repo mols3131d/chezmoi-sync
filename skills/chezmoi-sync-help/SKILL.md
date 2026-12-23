@@ -1,8 +1,8 @@
 ---
 name: chezmoi-sync-help
 description: >-
-  Choose a chezmoi-sync command, interpret a sync plan, and recover
-  from blocked or partial writes.
+  Choose chezmoi-sync commands and options to inspect, preview, or sync
+  managed files.
 ---
 # chezmoi-sync
 
@@ -12,20 +12,17 @@ description: >-
 | --- | --- |
 | `chezmoi-sync status` | Check which side changed. |
 | `chezmoi-sync update` | Pull the source checkout without changing home files. |
-| `chezmoi-sync sync --dry-run [path ...]` | Preview changes and run Betterleaks. |
+| `chezmoi-sync sync --dry-run [path ...]` | Check selected changes without writing files. |
 | `chezmoi-sync sync --apply [path ...]` | Write and verify the reviewed changes. |
 
-Omitting paths selects all pending changes. See `chezmoi-sync <command> --help` for options and examples.
+Omitting paths selects all pending changes.
 
 ## Quick lookup
 
-| Signal | What to check |
+| Command | Task |
 | --- | --- |
-| `re-add` | Home → source. Confirm the edit belongs in shared settings. |
-| `apply` | Source → home. Check `git log -- <source>` if a rollback is possible. |
-| `review` | Inspect `chezmoi diff <target>`. Merge ordinary files if both edits matter. |
-| Edited template output | Find the template with `chezmoi source-path <target>` and edit it or its data. |
-| Missing home file | Confirm whether deletion was intentional before restoring it. |
-| `behind` or blocked update | Inspect `git status -sb` in the source checkout. Preserve local work before pulling. |
-| Betterleaks finding | Report only the path and rule ID if known. Keep secret values private. |
-| Partial write | Recheck `chezmoi-sync status` and `git diff` in the source checkout. Preview remaining paths before retrying. |
+| `chezmoi-sync --help` | List commands. |
+| `chezmoi-sync help <command>` | Show options and examples for one command. |
+| `chezmoi-sync status <path>` | Inspect one managed file. |
+| `chezmoi-sync status --json` | Read the change plan as JSON. |
+| `chezmoi-sync sync --dry-run --json` | Read the preview and check results as JSON. |
