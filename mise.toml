@@ -1,4 +1,4 @@
 [tools]
 go = "latest"
-chezmoi = "2.75.0"
-betterleaks = "2.0.3"
+chezmoi = "2"
+betterleaks = "2"
