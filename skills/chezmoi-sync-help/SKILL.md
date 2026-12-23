@@ -1,8 +1,8 @@
 ---
 name: chezmoi-sync-help
 description: >-
-  Use chezmoi-sync to identify which side changed, preview bidirectional
-  dotfile sync, and troubleshoot blocked writes.
+  Choose a chezmoi-sync command, interpret a sync plan, and recover
+  from blocked or partial writes.
 ---
 # chezmoi-sync
 
@@ -10,25 +10,22 @@ description: >-
 
 | Command | Task |
 | --- | --- |
-| `chezmoi-sync status [path ...]` | Show planned actions relative to the last chezmoi write. |
-| `chezmoi-sync update` | Pull into a clean source checkout and refresh the plan without applying it. |
-| `chezmoi-sync sync --dry-run [path ...]` | Check the plan for conflicts and Betterleaks findings. |
-| `chezmoi-sync sync --apply [path ...]` | Apply and verify the selected changes. |
+| `chezmoi-sync status` | Check which side changed. |
+| `chezmoi-sync update` | Pull the source checkout without changing home files. |
+| `chezmoi-sync sync --dry-run [path ...]` | Preview changes and run Betterleaks. |
+| `chezmoi-sync sync --apply [path ...]` | Write and verify the reviewed changes. |
 
-Use exact home-relative or absolute destination paths. Omit paths to select all changes.
-`sync` defaults to a dry run. Place `--json` before paths for structured output.
+Omitting paths selects all pending changes. See `chezmoi-sync <command> --help` for options and examples.
 
 ## Quick lookup
 
-| Signal | Meaning |
+| Signal | What to check |
 | --- | --- |
-| `re-add` | Capture a home edit in the source checkout. |
-| `apply` | Write the rendered source to the home directory. |
-| `review` | Sync stops before writing. Inspect the affected file with `chezmoi diff <target>`. |
-| `behind` | The checkout trails its cached upstream. Update and review the new plan. |
-
-## Common decisions
-
-- Check Git history before treating a source change as a newer version.
-- For Betterleaks findings, report the affected path without exposing secret values.
-- After a partial failure, rerun `chezmoi-sync status` and inspect `git diff` in the source checkout before retrying.
+| `re-add` | Home → source. Confirm the edit belongs in shared settings. |
+| `apply` | Source → home. Check `git log -- <source>` if a rollback is possible. |
+| `review` | Inspect `chezmoi diff <target>`. Merge ordinary files if both edits matter. |
+| Edited template output | Find the template with `chezmoi source-path <target>` and edit it or its data. |
+| Missing home file | Confirm whether deletion was intentional before restoring it. |
+| `behind` or blocked update | Inspect `git status -sb` in the source checkout. Preserve local work before pulling. |
+| Betterleaks finding | Report only the path and rule ID if known. Keep secret values private. |
+| Partial write | Recheck `chezmoi-sync status` and `git diff` in the source checkout. Preview remaining paths before retrying. |

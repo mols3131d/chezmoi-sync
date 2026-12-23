@@ -11,36 +11,27 @@ import (
 	"github.com/mols3131d/chezmoi-sync/internal/syncer"
 )
 
-const usage = `chezmoi-sync status [--json] [path ...]
-chezmoi-sync update [--json]
-chezmoi-sync sync [--dry-run | --apply] [--json] [path ...]
-
-status  Compare home, rendered source and the last chezmoi write.
-update  Pull into a clean source checkout without applying, then show status.
-sync    Check selected changes with Betterleaks. Only --apply writes files.
-
-Paths are exact home-relative names or absolute destination paths.
-Git counts use the locally cached upstream. No automatic commit or push.`
-
 // Run executes a single invocation with the supplied output streams.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		args = []string{"status"}
 	}
-	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprintln(stdout, usage)
-		return 0
+	switch args[0] {
+	case "-h", "--help", "help":
+		return showHelp(args[1:], stdout, stderr)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.Usage = func() { fmt.Fprintln(stderr, usage) }
+	// Route help to stdout and parse errors to stderr after Parse returns.
+	flags.Usage = func() {}
 	asJSON := flags.Bool("json", false, "print JSON")
 	write := flags.Bool("apply", false, "write checked files")
 	dry := flags.Bool("dry-run", false, "check only")
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return 0
+			return showHelp(args[:1], stdout, stderr)
 		}
+		fmt.Fprintln(stderr, "Run 'chezmoi-sync help' for usage.")
 		return 2
 	}
 	result, err := syncer.Client{}.Run(syncer.Request{
@@ -75,7 +66,7 @@ func printReport(stdout, stderr io.Writer, r syncer.Report) {
 	} else if len(r.Changes) == 0 {
 		fmt.Fprintln(stdout, "No pending file changes.")
 	} else if r.Checked && len(r.Applied) == 0 {
-		fmt.Fprintln(stdout, "Checks passed. Run sync --apply with the same paths to write.")
+		fmt.Fprintln(stdout, "Checks passed. To write, use --apply with the same selection.")
 	}
 	for _, path := range r.Applied {
 		fmt.Fprintln(stdout, "verified:", path)

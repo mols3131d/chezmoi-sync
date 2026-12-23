@@ -3,4 +3,4 @@
 /dist/
 *.test
 *.test.exe
-*.local.toml
+*.local.*

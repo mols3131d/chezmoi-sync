@@ -173,7 +173,7 @@ func missingParents(root, path string) ([]string, error) {
 	if dir == "." {
 		return nil, nil
 	}
-	for _, part := range strings.Split(dir, string(filepath.Separator)) {
+	for part := range strings.SplitSeq(dir, string(filepath.Separator)) {
 		root = filepath.Join(root, part)
 		info, err := os.Lstat(root)
 		if os.IsNotExist(err) {
