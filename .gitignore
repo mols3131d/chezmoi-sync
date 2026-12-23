@@ -1,0 +1,6 @@
+/chezmoi-sync
+/chezmoi-sync.exe
+/dist/
+*.test
+*.test.exe
+*.local.toml
