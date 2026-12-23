@@ -1,4 +1,4 @@
-package main
+package syncer
 
 import (
 	"crypto/sha256"
@@ -24,7 +24,8 @@ type entry struct {
 	Type, ContentsSHA256 string
 }
 
-type change struct {
+// Change describes a single pending file and its proposed action.
+type Change struct {
 	Path         string `json:"path"`
 	Status       string `json:"status"`
 	Action       string `json:"action"`
@@ -33,7 +34,7 @@ type change struct {
 	home, target string
 }
 
-func (c client) plan(cfg config, selected map[string]bool) ([]change, error) {
+func (c Client) plan(cfg config, selected map[string]bool) ([]Change, error) {
 	var files map[string]managedFile
 	if err := c.decode(&files, "managed", "--path-style=all", "--format=json", "--include=files", "--exclude=encrypted,externals"); err != nil {
 		return nil, err
@@ -46,7 +47,7 @@ func (c client) plan(cfg config, selected map[string]bool) ([]change, error) {
 	if err != nil {
 		return nil, err
 	}
-	changes := []change{}
+	changes := []Change{}
 	seen := make(map[string]bool)
 	for line := range strings.Lines(string(raw)) {
 		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
@@ -62,7 +63,7 @@ func (c client) plan(cfg config, selected map[string]bool) ([]change, error) {
 		}
 		seen[path] = true
 		file := files[path]
-		item := change{Path: path, Status: line[:2], file: file, Action: review}
+		item := Change{Path: path, Status: line[:2], file: file, Action: review}
 		base, known := state[file.Absolute]
 		if err := c.inspect(cfg, &item, base, known); err != nil {
 			return nil, fmt.Errorf("%q: %w", path, err)
@@ -100,7 +101,7 @@ func readFile(path string) ([]byte, string, error) {
 	return data, digest(data), nil
 }
 
-func (c client) inspect(cfg config, item *change, base entry, known bool) error {
+func (c Client) inspect(cfg config, item *Change, base entry, known bool) error {
 	f := item.file
 	switch {
 	case f.Absolute == "":
@@ -137,28 +138,32 @@ func (c client) inspect(cfg config, item *change, base entry, known bool) error 
 		return err
 	}
 	item.home, item.target = home, digest(target)
-	// MM alone does not distinguish a home edit from a two-sided edit.
-	switch {
-	case !known && home == "" && item.Status == " A":
-		item.Action, item.Reason = deploy, "new in source"
-	case !known || base.Type != "file" || len(base.ContentsSHA256) != 64:
-		item.Reason = "no usable baseline"
-	case home == "":
-		item.Reason = "deleted at home"
-	case home == item.target:
-		item.Reason = "metadata change"
-	case home == base.ContentsSHA256 && item.Status == " M":
-		item.Action, item.Reason = deploy, "source changed"
-	case item.target != base.ContentsSHA256:
-		item.Reason = "both changed; inspect with chezmoi merge"
-	case strings.HasSuffix(name, ".tmpl"):
-		item.Reason = "home edit of a template; edit the source template"
-	case item.Status == "MM":
-		item.Action, item.Reason = capture, "home changed"
-	default:
-		item.Reason = "ambiguous status"
-	}
+	item.Action, item.Reason = item.decision(base, known)
 	return nil
+}
+
+// MM alone does not distinguish a home edit from a two-sided edit.
+func (item Change) decision(base entry, known bool) (action, reason string) {
+	switch {
+	case !known && item.home == "" && item.Status == " A":
+		return deploy, "new in source"
+	case !known || base.Type != "file" || len(base.ContentsSHA256) != 64:
+		return review, "no usable baseline"
+	case item.home == "":
+		return review, "deleted at home"
+	case item.home == item.target:
+		return review, "metadata change"
+	case item.home == base.ContentsSHA256 && item.Status == " M":
+		return deploy, "source changed"
+	case item.target != base.ContentsSHA256:
+		return review, "both changed; inspect with chezmoi merge"
+	case strings.HasSuffix(item.file.SourceAbsolute, ".tmpl"):
+		return review, "home edit of a template; edit the source template"
+	case item.Status == "MM":
+		return capture, "home changed"
+	default:
+		return review, "ambiguous status"
+	}
 }
 
 // Return missing directories in creation order, without traversing symlinks.

@@ -1,0 +1,32 @@
+package syncer
+
+import "testing"
+
+func TestDecision(t *testing.T) {
+	base := digest([]byte("last applied"))
+	home := digest([]byte("home edit"))
+	source := digest([]byte("source edit"))
+
+	for _, tc := range []struct {
+		name, status, home, target, baseline, file, want string
+	}{
+		{"home edit", "MM", home, base, base, "file", capture},
+		{"source edit", " M", base, source, base, "file", deploy},
+		{"new file", " A", "", source, "", "file", deploy},
+		{"two edits", "MM", home, source, base, "file", review},
+		{"local template edit", "MM", home, base, base, "file.tmpl", review},
+		{"new template output", " M", base, source, base, "file.tmpl", deploy},
+		{"pre-existing file", " M", home, source, "", "file", review},
+		{"missing local file", "DA", "", source, base, "file", review},
+		{"empty existing file", " M", digest(nil), source, "", "file", review},
+		{"metadata only", "MM", base, base, base, "file", review},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := Change{Status: tc.status, home: tc.home, target: tc.target, file: managedFile{SourceAbsolute: tc.file}}
+			last := entry{Type: "file", ContentsSHA256: tc.baseline}
+			if got, reason := item.decision(last, tc.baseline != ""); got != tc.want {
+				t.Fatalf("got %s (%s), want %s", got, reason, tc.want)
+			}
+		})
+	}
+}

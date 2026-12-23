@@ -1,4 +1,4 @@
-package main
+package syncer
 
 import (
 	"bytes"
@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-func (c client) sync(cfg config, write bool, result *report) error {
+func (c Client) sync(cfg config, write bool, result *Report) error {
 	for _, item := range result.Changes {
 		if item.Action == review {
 			return errors.New("review required; resolve or select individual safe paths")
@@ -44,7 +44,7 @@ func (c client) sync(cfg config, write bool, result *report) error {
 
 // Recheck the bytes on both sides before each write. Earlier changes can
 // affect later templates, even when no other process is editing the files.
-func (c client) candidate(cfg config, item change) ([]byte, error) {
+func (c Client) candidate(cfg config, item Change) ([]byte, error) {
 	if _, err := missingParents(cfg.DestDir, item.Path); err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (c client) candidate(cfg config, item change) ([]byte, error) {
 	return target, nil
 }
 
-func (c client) writeFile(cfg config, item change) error {
+func (c Client) writeFile(cfg config, item Change) error {
 	if _, err := c.candidate(cfg, item); err != nil {
 		return err
 	}

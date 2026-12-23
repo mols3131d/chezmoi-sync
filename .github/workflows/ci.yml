@@ -1,0 +1,33 @@
+name: Go
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+      - name: Check tools and source
+        shell: bash
+        run: |
+          go version
+          chezmoi --version
+          betterleaks --version
+          go mod tidy -diff
+          go fmt ./...
+          git diff --exit-code
+          go vet ./...
+      - run: go test -count=1 ./...
+      - run: go build -trimpath .

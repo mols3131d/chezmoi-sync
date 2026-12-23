@@ -1,4 +1,4 @@
-package main
+package syncer
 
 import (
 	"encoding/json"
@@ -10,7 +10,7 @@ import (
 )
 
 type fixture struct {
-	client
+	Client
 	src, dest, conf string
 }
 
@@ -34,6 +34,9 @@ func expect(t *testing.T, path, want string) {
 
 func setup(t *testing.T) fixture {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("requires external commands")
+	}
 	for _, tool := range []string{"chezmoi", "betterleaks"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("requires %s", tool)
@@ -54,7 +57,7 @@ description = "synthetic marker"
 regex = 'TEST_BLOCK_[0-9]{5}'
 `)
 	put(t, filepath.Join(src, ".chezmoiignore"), ".betterleaks*.toml\n")
-	return fixture{client{[]string{
+	return fixture{Client{[]string{
 		"--config", conf, "--source", src, "--working-tree", src, "--destination", dest,
 		"--cache", filepath.Join(root, "cache"), "--persistent-state", filepath.Join(root, "state"),
 	}}, src, dest, conf}
@@ -78,8 +81,8 @@ func TestBidirectionalSync(t *testing.T) {
 	put(t, filepath.Join(f.src, "rendered.tmpl"), `{{ "rendered value" }}`)
 	put(t, filepath.Join(f.src, "dot_config", "sub", "new"), "new\n")
 
-	var preview report
-	if err := run(f.client, "sync", nil, false, true, &preview); err != nil {
+	preview, err := f.Run(Request{Command: "sync", DryRun: true})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if !preview.Checked || len(preview.Changes) != 4 || len(preview.Applied) != 0 {
@@ -91,8 +94,8 @@ func TestBidirectionalSync(t *testing.T) {
 		t.Fatal("dry-run created a directory")
 	}
 
-	var result report
-	if err := run(f.client, "sync", nil, true, false, &result); err != nil {
+	result, err := f.Run(Request{Command: "sync", Apply: true})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Applied) != 4 {
@@ -102,8 +105,8 @@ func TestBidirectionalSync(t *testing.T) {
 	expect(t, filepath.Join(f.dest, "remote"), "source edit\n")
 	expect(t, filepath.Join(f.dest, "rendered"), "rendered value")
 	expect(t, filepath.Join(f.dest, ".config", "sub", "new"), "new\n")
-	var after report
-	if err := run(f.client, "status", nil, false, false, &after); err != nil || len(after.Changes) > 0 {
+	after, err := f.Run(Request{Command: "status"})
+	if err != nil || len(after.Changes) > 0 {
 		t.Fatalf("not converged: %+v, %v", after, err)
 	}
 }
@@ -122,8 +125,8 @@ func TestReviewAndSelection(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.dest, "lost")); err != nil {
 		t.Fatal(err)
 	}
-	var result report
-	if err := run(f.client, "sync", nil, true, false, &result); err == nil || !strings.Contains(err.Error(), "review required") {
+	result, err := f.Run(Request{Command: "sync", Apply: true})
+	if err == nil || !strings.Contains(err.Error(), "review required") {
 		t.Fatalf("expected review, got %v", err)
 	}
 	if len(result.Changes) != 7 {
@@ -135,7 +138,7 @@ func TestReviewAndSelection(t *testing.T) {
 		}
 	}
 	expect(t, filepath.Join(f.dest, "safe"), "original\n")
-	if err := run(f.client, "sync", []string{"safe"}, true, false, &report{}); err != nil {
+	if _, err := f.Run(Request{Command: "sync", Paths: []string{"safe"}, Apply: true}); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, filepath.Join(f.dest, "safe"), "selected")
@@ -156,8 +159,7 @@ func TestBetterleaksBlocksBeforeWriting(t *testing.T) {
 			}
 			const marker = "TEST_BLOCK_12345"
 			put(t, filepath.Join(from, "b"), marker)
-			var result report
-			err := run(f.client, "sync", nil, true, false, &result)
+			result, err := f.Run(Request{Command: "sync", Apply: true})
 			if err == nil || !strings.Contains(err.Error(), "betterleaks finding") {
 				t.Fatalf("expected finding, got %v", err)
 			}
@@ -193,7 +195,7 @@ func TestPlanInvalidated(t *testing.T) {
 
 func TestNoImplicitGitWrites(t *testing.T) {
 	f := setup(t)
-	if err := run(f.client, "update", nil, false, false, &report{}); err == nil {
+	if _, err := f.Run(Request{Command: "update"}); err == nil {
 		t.Fatal("update allowed without an upstream")
 	}
 	put(t, f.conf, "[git]\nautoPush = true\n")
@@ -239,11 +241,11 @@ func TestUpdateThenReview(t *testing.T) {
 	git("commit", "-am", "change")
 	git("switch", "local")
 	put(t, filepath.Join(f.dest, "example"), "home edit\n")
-	if err := run(f.client, "sync", nil, true, false, &report{}); err == nil || !strings.Contains(err.Error(), "behind") {
+	if _, err := f.Run(Request{Command: "sync", Apply: true}); err == nil || !strings.Contains(err.Error(), "behind") {
 		t.Fatalf("expected stale checkout protection, got %v", err)
 	}
-	var result report
-	if err := run(f.client, "update", nil, false, false, &result); err != nil {
+	result, err := f.Run(Request{Command: "update"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	expect(t, filepath.Join(f.dest, "example"), "home edit\n")
@@ -252,7 +254,7 @@ func TestUpdateThenReview(t *testing.T) {
 		t.Fatalf("expected conflict after pull: %+v", result)
 	}
 	put(t, filepath.Join(f.src, "example"), "uncommitted")
-	if err := run(f.client, "update", nil, false, false, &report{}); err == nil {
+	if _, err := f.Run(Request{Command: "update"}); err == nil {
 		t.Fatal("unexpected update with a dirty working tree")
 	}
 	git("commit", "-am", "local edit")
@@ -264,7 +266,7 @@ func TestUpdateThenReview(t *testing.T) {
 	if err := cmd.Run(); err == nil {
 		t.Fatal("expected conflicting edits")
 	}
-	if err := run(f.client, "sync", nil, true, false, &report{}); err == nil || !strings.Contains(err.Error(), "Git conflicts") {
+	if _, err := f.Run(Request{Command: "sync", Apply: true}); err == nil || !strings.Contains(err.Error(), "Git conflicts") {
 		t.Fatalf("expected conflict protection, got %v", err)
 	}
 	expect(t, filepath.Join(f.dest, "example"), "home edit\n")
