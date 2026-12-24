@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/mols3131d/chezmoi-sync/internal/syncer"
 )
 
 func TestHelp(t *testing.T) {
@@ -39,6 +41,7 @@ func TestCommandHelp(t *testing.T) {
 }
 
 func TestInvalidArguments(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	for _, tc := range []struct {
 		args []string
 		code int
@@ -49,6 +52,9 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"sync", "--unknown"}, 2},
 		{[]string{"sync", "--apply", "--dry-run"}, 1},
 		{[]string{"status", "--apply"}, 1},
+		{[]string{"status", "--dry-run"}, 1},
+		{[]string{"update", "--apply"}, 1},
+		{[]string{"update", "--dry-run"}, 1},
 		{[]string{"update", "file"}, 1},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
@@ -57,15 +63,65 @@ func TestInvalidArguments(t *testing.T) {
 			if code != tc.code || stdout.Len() != 0 || stderr.Len() == 0 {
 				t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 			}
+			if tc.code == 1 && !strings.Contains(stderr.String(), "invalid command or flags") {
+				t.Fatalf("expected request rejection before tool lookup, got %q", stderr.String())
+			}
 		})
 	}
 }
 
 func TestJSONError(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"unknown", "--json"}, &stdout, &stderr)
 	var result struct{ Error string }
-	if code != 1 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &result) != nil || result.Error == "" {
+	if code != 1 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &result) != nil ||
+		!strings.Contains(result.Error, "invalid command") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestPrintReport(t *testing.T) {
+	change := syncer.Change{Path: "my file", Status: " M", Action: "apply", Reason: "source changed"}
+	for _, tc := range []struct {
+		name    string
+		report  syncer.Report
+		want    []string
+		exclude string
+	}{
+		{"clean", syncer.Report{}, []string{"No pending"}, "verified:"},
+		{"preview", syncer.Report{
+			Checked: true, Changes: []syncer.Change{change},
+		}, []string{"my file", "apply", "Checks passed", "--apply"}, "verified:"},
+		{"pending review", syncer.Report{
+			Changes: []syncer.Change{{Action: "review", Path: "conflict"}},
+		}, []string{"review", "conflict"}, "Checks passed"},
+		{"partial failure", syncer.Report{
+			Checked: true, Changes: []syncer.Change{change}, Applied: []string{"first"}, Error: "verify failed",
+		}, []string{"verified: first", "my file"}, "verified: my file"},
+		{"blocked", syncer.Report{Error: "no upstream"}, nil, "No pending"},
+		{"git", syncer.Report{
+			Git: &syncer.Repository{Upstream: true, Ahead: 1, Behind: 2, Dirty: true},
+		}, []string{"cached", "upstream=true", "ahead=1", "behind=2", "dirty=true", "conflicted=false"}, "Checks passed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, diag bytes.Buffer
+			printReport(&out, &diag, tc.report)
+			for _, fragment := range tc.want {
+				if !strings.Contains(out.String(), fragment) {
+					t.Errorf("missing %q in %q", fragment, out.String())
+				}
+			}
+			if strings.Contains(out.String(), tc.exclude) {
+				t.Errorf("unexpected %q in %q", tc.exclude, out.String())
+			}
+			if msg := tc.report.Error; msg == "" {
+				if diag.Len() != 0 {
+					t.Errorf("unexpected diagnostic %q", diag.String())
+				}
+			} else if !strings.Contains(diag.String(), msg) || strings.Contains(out.String(), msg) {
+				t.Errorf("error must go only to stderr, got %q / %q", out.String(), diag.String())
+			}
+		})
 	}
 }

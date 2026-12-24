@@ -20,6 +20,11 @@ func TestDecision(t *testing.T) {
 		{"missing local file", "DA", "", source, base, "file", review},
 		{"empty existing file", " M", digest(nil), source, "", "file", review},
 		{"metadata only", "MM", base, base, base, "file", review},
+		{"unknown status for a home edit", " M", home, base, base, "file", review},
+		{"added over a deleted baseline", " A", "", source, base, "file", review},
+		{"unusable baseline", "MM", home, base, "truncated", "file", review},
+		{"empty home edit", "MM", digest(nil), base, base, "file", capture},
+		{"source replaces empty file", " M", digest(nil), source, digest(nil), "file", deploy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			item := Change{Status: tc.status, home: tc.home, target: tc.target, file: managedFile{SourceAbsolute: tc.file}}

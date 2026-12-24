@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -37,13 +38,33 @@ func setup(t *testing.T) fixture {
 	if testing.Short() {
 		t.Skip("requires external commands")
 	}
-	for _, tool := range []string{"chezmoi", "betterleaks"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("requires %s", tool)
-		}
+	if _, err := exec.LookPath("chezmoi"); err != nil {
+		t.Fatalf("install chezmoi for integration tests or use -short: %v", err)
 	}
 	root := t.TempDir()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CEILING_DIRECTORIES", root)
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	// Hooks can export paths belonging to an unrelated checkout.
+	for _, key := range []string{
+		"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+		"GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "BETTERLEAKS_IGNORE_FILE",
+	} {
+		if value, ok := os.LookupEnv(key); ok {
+			t.Setenv(key, value)
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	src, dest := filepath.Join(root, "src"), filepath.Join(root, "home")
+	t.Setenv("HOME", dest)
+	t.Setenv("USERPROFILE", dest)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
 	for _, dir := range []string{src, dest} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -98,7 +119,8 @@ func TestBidirectionalSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Applied) != 4 {
+	slices.Sort(result.Applied)
+	if !slices.Equal(result.Applied, []string{".config/sub/new", ".local file", "remote", "rendered"}) {
 		t.Fatalf("applied: %v", result.Applied)
 	}
 	expect(t, filepath.Join(f.src, "dot_local file"), "local edit\n")
@@ -159,17 +181,46 @@ func TestBetterleaksBlocksBeforeWriting(t *testing.T) {
 			}
 			const marker = "TEST_BLOCK_12345"
 			put(t, filepath.Join(from, "b"), marker)
-			result, err := f.Run(Request{Command: "sync", Apply: true})
-			if err == nil || !strings.Contains(err.Error(), "betterleaks finding") {
-				t.Fatalf("expected finding, got %v", err)
+			for _, req := range []Request{
+				{Command: "sync"},
+				{Command: "sync", DryRun: true},
+				{Command: "sync", Apply: true},
+			} {
+				result, err := f.Run(req)
+				if err == nil || !strings.Contains(err.Error(), "betterleaks finding") {
+					t.Fatalf("%+v: expected finding, got %v", req, err)
+				}
+				if result.Checked || len(result.Applied) != 0 {
+					t.Fatal("failed scan reported checks or writes as successful")
+				}
+				result.Error = err.Error()
+				data, err := json.Marshal(result)
+				if err != nil || strings.Contains(string(data), marker) {
+					t.Fatal("invalid or unredacted report")
+				}
+				expect(t, filepath.Join(f.dest, "a"), "original\n")
+				expect(t, filepath.Join(to, "b"), "original\n")
 			}
-			result.Error = err.Error()
-			data, err := json.Marshal(result)
-			if err != nil || strings.Contains(string(data), marker) {
-				t.Fatal("invalid or unredacted report")
+		})
+	}
+}
+
+func TestRejectNonText(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"NUL", "before\x00after"},
+		{"invalid UTF-8", "\xff"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			f.baseline(t, "a", "b")
+			put(t, filepath.Join(f.src, "a"), "safe change")
+			put(t, filepath.Join(f.dest, "b"), tc.body)
+			r, err := f.Run(Request{Command: "sync", Apply: true})
+			if err == nil || !strings.Contains(err.Error(), "text file") || r.Checked || len(r.Applied) != 0 {
+				t.Fatalf("expected non-text rejection before writing, got %v", err)
 			}
 			expect(t, filepath.Join(f.dest, "a"), "original\n")
-			expect(t, filepath.Join(to, "b"), "original\n")
+			expect(t, filepath.Join(f.src, "b"), "original\n")
 		})
 	}
 }
@@ -186,41 +237,48 @@ func TestPlanInvalidated(t *testing.T) {
 	if err != nil || len(plan) != 1 || plan[0].Action != capture {
 		t.Fatalf("unexpected plan: %v %v", plan, err)
 	}
-	put(t, filepath.Join(f.src, "example"), "later source edit")
-	if err := f.writeFile(cfg, plan[0]); err == nil {
-		t.Fatal("stale plan accepted")
+	for _, side := range []string{"source", "home"} {
+		t.Run(side, func(t *testing.T) {
+			src, home := "original\n", "home edit"
+			if side == "source" {
+				src = "later source edit"
+			} else {
+				home = "later home edit"
+			}
+			put(t, filepath.Join(f.src, "example"), src)
+			put(t, filepath.Join(f.dest, "example"), home)
+			if err := f.writeFile(cfg, plan[0]); err == nil || !strings.Contains(err.Error(), "changed since planning") {
+				t.Fatalf("expected stale plan rejection, got %v", err)
+			}
+			expect(t, filepath.Join(f.src, "example"), src)
+			expect(t, filepath.Join(f.dest, "example"), home)
+		})
 	}
-	expect(t, filepath.Join(f.src, "example"), "later source edit")
 }
 
 func TestNoImplicitGitWrites(t *testing.T) {
 	f := setup(t)
-	if _, err := f.Run(Request{Command: "update"}); err == nil {
-		t.Fatal("update allowed without an upstream")
+	if _, err := f.Run(Request{Command: "update"}); err == nil || !strings.Contains(err.Error(), "clean checkout") {
+		t.Fatalf("expected update precondition failure outside a repository, got %v", err)
 	}
-	put(t, f.conf, "[git]\nautoPush = true\n")
-	if _, err := f.config(); err == nil {
-		t.Fatal("autoPush accepted")
+	for _, setting := range []string{"autoAdd", "autoCommit", "autoPush"} {
+		put(t, f.conf, "[git]\n"+setting+" = true\n")
+		if _, err := f.config(); err == nil || !strings.Contains(err.Error(), "git automation") {
+			t.Fatalf("expected %s rejection, got %v", setting, err)
+		}
+	}
+	put(t, f.conf, "[update]\ncommand = 'custom-update'\n")
+	if _, err := f.Run(Request{Command: "update"}); err == nil || !strings.Contains(err.Error(), "default chezmoi update command") {
+		t.Fatalf("expected custom update command rejection, got %v", err)
 	}
 }
 
 // A local tracking branch exercises the real chezmoi pull without a remote.
 func TestUpdateThenReview(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("requires git")
-	}
 	f := setup(t)
-	// A pre-push hook can export paths belonging to the caller's repository.
-	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
-		if value, ok := os.LookupEnv(key); ok {
-			t.Setenv(key, value)
-			if err := os.Unsetenv(key); err != nil {
-				t.Fatal(err)
-			}
-		}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Fatalf("install git for integration tests or use -short: %v", err)
 	}
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)

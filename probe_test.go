@@ -1,0 +1,127 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A copy of this test executable can sit in front of the real chezmoi. Only
+// selected tests need to observe a forbidden call or control an exact boundary.
+func TestMain(m *testing.M) {
+	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	if real := os.Getenv("TEST_SYNC_REAL_CHEZMOI"); real != "" && name == "chezmoi" {
+		os.Exit(intercept(real, os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+func (s sandbox) probe(t *testing.T, mode string) sandbox {
+	t.Helper()
+	real, err := exec.LookPath("chezmoi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	shim := filepath.Join(bin, executable("chezmoi"))
+	if err := os.Link(self, shim); err != nil {
+		data, err := os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(shim, data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.env = append(s.env,
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"TEST_SYNC_REAL_CHEZMOI="+real,
+		"TEST_SYNC_MODE="+mode,
+		"TEST_SYNC_LOG="+filepath.Join(s.root, "calls"),
+	)
+	return s
+}
+
+func (s sandbox) calls(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(s.root, "calls"))
+	if err != nil {
+		t.Fatalf("missing chezmoi call trace: %v", err)
+	}
+	return string(data)
+}
+
+func intercept(real string, args []string) int {
+	var command string
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") {
+			command = arg
+			break
+		}
+	}
+	log := os.Getenv("TEST_SYNC_LOG")
+	record := func(event string) {
+		f, err := os.OpenFile(log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			panic(err)
+		}
+		if _, err := fmt.Fprintln(f, event); err != nil {
+			panic(err)
+		}
+		if err := f.Close(); err != nil {
+			panic(err)
+		}
+	}
+	record(command)
+	mode := os.Getenv("TEST_SYNC_MODE")
+	writing := mode == "observe" && command == "apply" && !slices.Contains(args, "--dry-run") && slices.Contains(args, "--include=files")
+	if writing {
+		target := args[len(args)-1]
+		parent := filepath.Dir(target)
+		if filepath.Base(parent) == ".existing" {
+			if info, err := os.Stat(parent); err != nil || info.Mode().Perm() != 0o700 {
+				record("unprotected parent")
+			}
+		}
+		defer func() {
+			if data, err := os.ReadFile(target); err == nil && strings.Contains(string(data), marker) {
+				record("unscanned content")
+			}
+		}()
+	}
+	if mode == "fail-second" && command == "verify" {
+		data, err := os.ReadFile(log)
+		if err != nil {
+			panic(err)
+		}
+		if strings.Count(string(data), "verify\n") == 2 {
+			if err := os.WriteFile(log+".failed", []byte(filepath.Base(args[len(args)-1])), 0o600); err != nil {
+				panic(err)
+			}
+			return 17
+		}
+	}
+	if mode == "edit" && command == "re-add" {
+		// Simulate an editor's atomic save after the CLI's final check.
+		if err := os.Rename(log+".edit", os.Getenv("TEST_SYNC_EDIT_TARGET")); err != nil {
+			panic(err)
+		}
+	}
+	cmd := exec.Command(real, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		if e, ok := err.(*exec.ExitError); ok {
+			return e.ExitCode()
+		}
+		panic(err)
+	}
+	return 0
+}
