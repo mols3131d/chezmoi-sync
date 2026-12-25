@@ -32,20 +32,27 @@ Use the lowest level that can observe the failure. Keep a separate end-to-end ch
 | Integration | Go client with real external tools and an explicit temporary configuration | [Bidirectional sync, scan failures, stale plans, Git conflicts](../internal/syncer/integration_test.go) |
 | End-to-end | Built executable with an isolated home and default config discovery | [Preview, selection, verified paths, partial failure, pull and selective apply](../e2e_test.go) |
 
-Run end-to-end scenarios alone with `go test -count=1 -run '^TestE2E$' .`. Each scenario uses a [temporary sandbox](../sandbox_test.go) with synthetic files and local Git branches. A [test executable](../probe_test.go) can record calls, fail the second verification, or save a file just before a real re-add. The normal workflow runs the real commands directly. Package coverage profiles do not include statements executed by the separately built binary.
+The [CLI sandbox](../sandbox_test.go) uses synthetic homes and local Git branches. The [probe](../probe_test.go) can record calls, fail verification or save a file during the real `re-add --dry-run` preflight. Coverage profiles exclude the separately built CLI. External download tests use a loopback server. Unix permissions and shell tests are platform-specific. Symlink checks require permission to create links.
 
-### Open contracts and policy diagnostics
+### Regression tests
 
-The `contracts` build tag adds two separate suites. Neither is included in the default CI command.
+The default suite includes all three end-to-end groups. Use these commands to isolate failures.
 
-| Command | Meaning |
+| Command | What it exercises |
 | --- | --- |
-| `go test -count=1 -tags=contracts -run '^TestOpenContracts$' .` | [Accepted requirements](../contracts_test.go) that the current implementation still violates. Expect a nonzero exit until those defects are fixed. |
-| `go test -count=1 -tags=contracts -v -run '^TestPolicyDiagnostics$' .` | [Observations](../policy_test.go) for path-dependent scanning and templates invalidated by later writes. Read the logged outcomes before choosing the policy. |
+| `go test -count=1 -run '^TestE2E$' .` | [Everyday commands](../e2e_test.go), selection, scanner errors, updates and partial failures |
+| `go test -count=1 -run '^TestSyncContracts$' .` | [Sync safeguards](../contracts_test.go) including permission changes, external commands and concurrent saves |
+| `go test -count=1 -run '^TestSyncPolicies$' .` | [Both scan paths and final verification](../policy_test.go) when later writes change template output |
 
-For example, `go test -count=1 -tags=contracts -run '^TestOpenContracts$/^C5'` checks unchanged selections. A managed file with no pending changes should yield a successful empty status. Mixed status requests should return just the changed paths. An explicit sync must reject the entire selection if any selected file is unchanged. All commands must reject invalid and unmanaged file paths.
+For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchanged selections. When fixing a defect, reproduce it first and keep the regression case in the default suite.
 
-When fixing a defect, reproduce it first and move its test into the default suite with the fix. Keep the assertions intact. The external download test uses a loopback server. Unix permission and shell cases are platform-specific, and symlink checks require permission to create links.
+### Write boundary
+
+The CLI checks a file with Betterleaks and revalidates its content digest before writing. It uses chezmoi for rendering, conflict checks, directory creation and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
+
+[File installation](../internal/syncer/publish.go) stages the checked bytes in the parent directory. An existing file moves aside for a content and mode check. A hard link publishes the new file only if the name is still available. Another writer can create the name in that interval. Keep any displaced original if restoring it would overwrite the new file. This protects against replacement saves but does not lock out programs writing through an already open file descriptor.
+
+After each file write, [sync](../internal/syncer/sync.go) records the file type, mode and digest using `chezmoi state set` in the same `entryState` bucket used by the planner. When upgrading chezmoi, check this format and exercise a second sync in both directions. Verify each write and repeat verification of earlier paths after later writes, including after partial failure.
 
 ## Development tools
 
