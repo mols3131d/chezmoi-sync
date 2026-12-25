@@ -82,6 +82,17 @@ func intercept(real string, args []string) int {
 	}
 	record(command)
 	mode := os.Getenv("TEST_SYNC_MODE")
+	// Observe both sides of each child call. In particular this catches
+	// writing a marker and restoring the prior file after a failed verify.
+	if path := os.Getenv("TEST_SYNC_WATCH_TARGET"); path != "" {
+		observe := func() {
+			if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), marker) {
+				record("unscanned content")
+			}
+		}
+		observe()
+		defer observe()
+	}
 	writing := mode == "observe" && command == "apply" && !slices.Contains(args, "--dry-run") && slices.Contains(args, "--include=files")
 	if writing {
 		target := args[len(args)-1]

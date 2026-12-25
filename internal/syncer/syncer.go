@@ -30,11 +30,12 @@ func (r Request) valid() bool {
 
 // Report contains file decisions and verified writes, without file contents.
 type Report struct {
-	Git     *Repository `json:"git"`
-	Changes []Change    `json:"changes"`
-	Checked bool        `json:"checked"`
-	Applied []string    `json:"applied,omitempty"`
-	Error   string      `json:"error,omitempty"`
+	Git        *Repository `json:"git"`
+	Changes    []Change    `json:"changes"`
+	Checked    bool        `json:"checked"`
+	Applied    []string    `json:"applied,omitempty"`
+	Unverified []string    `json:"unverified,omitempty"`
+	Error      string      `json:"error,omitempty"`
 }
 
 // Run defaults to a preview for sync requests. A failed write may leave
@@ -82,7 +83,7 @@ func (c Client) Run(req Request) (Report, error) {
 		}
 		selected[filepath.ToSlash(filepath.Clean(path))] = true
 	}
-	result.Changes, err = c.plan(cfg, selected)
+	result.Changes, err = c.plan(cfg, selected, req.Command == "sync")
 	if err != nil || req.Command != "sync" || len(result.Changes) == 0 {
 		return result, err
 	}

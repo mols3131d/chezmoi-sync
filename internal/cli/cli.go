@@ -68,6 +68,9 @@ func printReport(stdout, stderr io.Writer, r syncer.Report) {
 	} else if r.Checked && len(r.Applied) == 0 {
 		fmt.Fprintln(stdout, "Checks passed. To write, use --apply with the same selection.")
 	}
+	for _, path := range r.Unverified {
+		fmt.Fprintln(stdout, "written, recheck:", path)
+	}
 	for _, path := range r.Applied {
 		fmt.Fprintln(stdout, "verified:", path)
 	}

@@ -1,6 +1,33 @@
 package syncer
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
+
+func TestCapturePermissions(t *testing.T) {
+	base := entry{Type: "file", Mode: 0o644, ContentsSHA256: digest([]byte("baseline"))}
+	for _, tc := range []struct {
+		name         string
+		home, target os.FileMode
+		action       string
+	}{
+		{"unchanged permissions", 0o644, 0o644, capture},
+		{"read-only home", 0o444, 0o644, review},
+		{"read-only target", 0o644, 0o444, review},
+		{"both changed", 0o444, 0o444, review},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := Change{
+				Status: "MM", home: digest([]byte("edited")), target: base.ContentsSHA256,
+				homeMode: tc.home, mode: tc.target,
+			}
+			if got, reason := item.decision(base, true); got != tc.action {
+				t.Fatalf("got %s (%s), want %s", got, reason, tc.action)
+			}
+		})
+	}
+}
 
 func TestDecision(t *testing.T) {
 	base := digest([]byte("last applied"))

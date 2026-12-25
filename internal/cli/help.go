@@ -28,8 +28,9 @@ const paths = `Paths
 var commandHelp = map[string]string{
 	"status": `chezmoi-sync status [--json] [path ...]
 
-Compare home files and rendered source with the last chezmoi write.
-With no command, chezmoi-sync runs status. It does not fetch or write files.
+Compare home files and rendered source with the last recorded write.
+With no command, chezmoi-sync runs status. Unchanged managed files
+are valid selections and produce no change rows.
 
 Plan
   re-add   Copy a home edit into the source checkout.
@@ -40,6 +41,8 @@ The two status columns compare the last write with home, then home with
 the rendered source. Both home edits and conflicts can show MM.
 Git ahead/behind counts use the cached upstream. A successful status
 can still include review items.
+The marker ?? means a special entry was left unevaluated. Inspect it
+separately and select ordinary files by path to sync them.
 
 ` + paths + `
 
@@ -65,14 +68,17 @@ Sync never pulls, commits or pushes.
 
 Options
   --dry-run   Check for conflicts and scan with Betterleaks (default).
-  --apply     Check and verify each write. The plan can change both sides.
+  --apply     Write checked content and verify the selection after writing.
   --json      Print the plan and verified paths as JSON.
 
 ` + paths + `
 
-Sync handles managed text files. A pending review, a failed scan or a
-checkout behind its cached upstream blocks writes. A later failure can
-leave earlier files updated.
+Every explicit path must have a pending change. Betterleaks checks the
+full text under both home-relative and working-tree-relative paths.
+Review items, failed checks and a checkout behind its cached upstream
+block writes. Sync requires hard links. A later failure can leave files
+updated. In JSON, applied lists verified writes and unverified lists
+writes to recheck. Inspect status again before retrying.
 
 Examples
   chezmoi-sync sync

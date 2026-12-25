@@ -36,6 +36,7 @@ func buildCLI(t *testing.T) string {
 	}
 	bin := filepath.Join(t.TempDir(), executable("chezmoi-sync"))
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, ".")
+	cancelTree(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v\n%s", err, out)
 	}
@@ -75,12 +76,14 @@ func newSandbox(t *testing.T, bin string) sandbox {
 	if err := json.Unmarshal([]byte(raw), &config); err != nil {
 		t.Fatal(err)
 	}
-	rel, err := filepath.Rel(root, config.SourceDir)
-	if err != nil || !filepath.IsLocal(rel) || rel == "." || config.SourceDir == home ||
-		config.DestDir != home || config.WorkingTree != config.SourceDir {
+	// chezmoi uses forward slashes in JSON even on Windows.
+	src := filepath.Clean(config.SourceDir)
+	rel, err := filepath.Rel(root, src)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." || src == home ||
+		filepath.Clean(config.DestDir) != home || filepath.Clean(config.WorkingTree) != src {
 		t.Fatal("chezmoi paths escaped the test sandbox")
 	}
-	s.src = config.SourceDir
+	s.src = src
 	save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n")
 	save(t, s.src, ".betterleaks.toml", "[[rules]]\nid = 'test-finding'\ndescription = 'synthetic marker'\nregex = 'TEST_BLOCK_[0-9]{5}'\n")
 	return s
@@ -123,6 +126,7 @@ func (s sandbox) run(t *testing.T, name string, args ...string) output {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	cancelTree(cmd)
 	cmd.Dir = s.home
 	cmd.Env = s.env
 	var out, diag bytes.Buffer
@@ -169,11 +173,12 @@ func (s sandbox) cli(t *testing.T, args ...string) output {
 
 // Decode the public wire format independently of syncer's Go structs.
 type report struct {
-	Changes []struct{ Path, Action string }
-	Applied []string
-	Checked *bool
-	Error   string
-	Git     *struct {
+	Changes    []struct{ Path, Action, Status string }
+	Applied    []string
+	Unverified []string
+	Checked    *bool
+	Error      string
+	Git        *struct {
 		Behind int
 		Dirty  bool
 	}

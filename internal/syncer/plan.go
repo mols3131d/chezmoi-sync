@@ -1,13 +1,16 @@
 package syncer
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -21,59 +24,70 @@ type managedFile struct {
 }
 
 type entry struct {
-	Type, ContentsSHA256 string
+	Type           string      `json:"type"`
+	ContentsSHA256 string      `json:"contentsSHA256"`
+	Mode           os.FileMode `json:"mode"`
+}
+
+type targetEntry struct {
+	Type, Contents string
+	Perm           os.FileMode
+}
+
+func (c Client) dumpTarget(item Change) (map[string]targetEntry, error) {
+	var targets map[string]targetEntry
+	err := c.decode(&targets, "dump", "--format=json", "--recursive=false", "--parent-dirs", "--", item.file.Absolute)
+	return targets, err
+}
+
+// Windows chezmoi, like os.Chmod, checks only a file's read-only attribute.
+func sameFileMode(a, b os.FileMode) bool {
+	if runtime.GOOS == "windows" {
+		return a&0o200 == b&0o200
+	}
+	return a.Perm() == b.Perm()
 }
 
 // Change describes a single pending file and its proposed action.
 type Change struct {
-	Path         string `json:"path"`
-	Status       string `json:"status"`
-	Action       string `json:"action"`
-	Reason       string `json:"reason"`
-	file         managedFile
-	home, target string
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+
+	file                       managedFile
+	home, target               string
+	mode, homeMode, sourceMode os.FileMode
 }
 
-func (c Client) plan(cfg config, selected map[string]bool) ([]Change, error) {
-	var files map[string]managedFile
-	if err := c.decode(&files, "managed", "--path-style=all", "--format=json", "--include=files", "--exclude=encrypted,externals"); err != nil {
+func (c Client) plan(cfg config, selected map[string]bool, requireChanges bool) ([]Change, error) {
+	files, statuses, err := c.selectedStatus(cfg, selected)
+	if err != nil {
 		return nil, err
+	}
+	if requireChanges {
+		for path := range selected {
+			if _, ok := statuses[path]; !ok {
+				return nil, fmt.Errorf("no pending file change for %q", path)
+			}
+		}
 	}
 	var state map[string]entry
 	if err := c.decode(&state, "state", "get-bucket", "--bucket=entryState", "--format=json"); err != nil {
 		return nil, err
 	}
-	raw, err := c.output("status", "--path-style=relative", "--exclude=dirs")
-	if err != nil {
-		return nil, err
-	}
-	changes := []Change{}
-	seen := make(map[string]bool)
-	for line := range strings.Lines(string(raw)) {
-		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
-		if len(line) < 4 || line[2] != ' ' || !utf8.ValidString(line) || !filepath.IsLocal(line[3:]) {
-			return nil, errors.New("unexpected chezmoi status output")
+	changes := make([]Change, 0, len(statuses))
+	for _, path := range slices.Sorted(maps.Keys(statuses)) {
+		file, managed := files[path]
+		if !managed || (len(selected) > 0 && !selected[path]) {
+			return nil, fmt.Errorf("unexpected status for %q", path)
 		}
-		path := filepath.ToSlash(line[3:])
-		if len(selected) > 0 && !selected[path] {
-			continue
-		}
-		if seen[path] {
-			return nil, fmt.Errorf("duplicate status for %q", path)
-		}
-		seen[path] = true
-		file := files[path]
-		item := Change{Path: path, Status: line[:2], file: file, Action: review}
-		base, known := state[file.Absolute]
+		item := Change{Path: path, Status: statuses[path], file: file, Action: review}
+		base, known := state[filepath.ToSlash(file.Absolute)]
 		if err := c.inspect(cfg, &item, base, known); err != nil {
 			return nil, fmt.Errorf("%q: %w", path, err)
 		}
 		changes = append(changes, item)
-	}
-	for path := range selected {
-		if !seen[path] {
-			return nil, fmt.Errorf("no pending file change for %q", path)
-		}
 	}
 	return changes, nil
 }
@@ -104,8 +118,11 @@ func readFile(path string) ([]byte, string, error) {
 func (c Client) inspect(cfg config, item *Change, base entry, known bool) error {
 	f := item.file
 	switch {
-	case f.Absolute == "":
-		item.Reason = "special entry; inspect with chezmoi status"
+	case item.Status == "??":
+		item.Reason = "special entry; not evaluated automatically"
+		return nil
+	case f.Absolute == "" || item.Status[1] == 'R':
+		item.Reason = "special entry; review with chezmoi"
 		return nil
 	case filepath.Clean(f.Absolute) != filepath.Join(cfg.DestDir, item.Path):
 		return errors.New("inconsistent chezmoi destination")
@@ -117,7 +134,7 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 		return nil
 	}
 	name := filepath.Base(f.SourceAbsolute)
-	if strings.HasPrefix(name, "modify_") || strings.HasPrefix(name, "create_") {
+	if strings.HasPrefix(name, "modify_") || strings.HasPrefix(name, "create_") || strings.HasPrefix(name, "symlink_") {
 		item.Reason = "special source"
 		return nil
 	}
@@ -125,11 +142,25 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 		item.Reason = "unsafe or inaccessible parent directory"
 		return nil
 	}
-	if info, err := os.Lstat(f.Absolute); err == nil && !info.Mode().IsRegular() {
-		item.Reason = "destination is not a regular file"
+	if info, err := os.Lstat(f.Absolute); err == nil {
+		if !info.Mode().IsRegular() {
+			item.Reason = "destination is not a regular file"
+			return nil
+		}
+		item.homeMode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	source, err := os.Lstat(f.SourceAbsolute)
+	if err != nil {
+		return err
+	}
+	if !source.Mode().IsRegular() {
+		item.Reason = "source is not a regular file"
 		return nil
 	}
-	_, home, err := readFile(f.Absolute)
+	item.sourceMode = source.Mode().Perm()
+	contents, home, err := readFile(f.Absolute)
 	if err != nil {
 		return err
 	}
@@ -137,8 +168,26 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 	if err != nil {
 		return err
 	}
+	dump, err := c.dumpTarget(*item)
+	if err != nil {
+		return err
+	}
+	if dump[item.Path].Type != "file" {
+		item.Reason = "expected an ordinary file target"
+		return nil
+	}
+	item.mode = dump[item.Path].Perm
 	item.home, item.target = home, digest(target)
 	item.Action, item.Reason = item.decision(base, known)
+	// Without the empty_ attribute chezmoi interprets a whitespace-only
+	// source as an instruction to remove the destination. Renaming the
+	// source is outside a single checked file replacement.
+	if item.Action == capture && len(bytes.TrimSpace(contents)) == 0 {
+		attrs := strings.TrimPrefix(strings.TrimPrefix(name, "private_"), "readonly_")
+		if !strings.HasPrefix(attrs, "empty_") {
+			item.Action, item.Reason = review, "empty home edit needs an empty_ source"
+		}
+	}
 	return nil
 }
 
@@ -159,6 +208,8 @@ func (item Change) decision(base entry, known bool) (action, reason string) {
 		return review, "both changed; inspect with chezmoi merge"
 	case strings.HasSuffix(item.file.SourceAbsolute, ".tmpl"):
 		return review, "home edit of a template; edit the source template"
+	case !sameFileMode(item.homeMode, base.Mode) || !sameFileMode(item.mode, base.Mode):
+		return review, "home edit with permission changes"
 	case item.Status == "MM":
 		return capture, "home changed"
 	default:

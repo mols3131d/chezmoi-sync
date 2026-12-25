@@ -1,0 +1,163 @@
+package syncer
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// Filter before asking for status. Even a dry run of an ordinary-looking
+// modify_ file can run a script. An empty target list would evaluate everything.
+func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string]managedFile, map[string]string, error) {
+	// dump-config reports the configured source. source-path without
+	// targets resolves .chezmoiroot before loading any external entries.
+	source, err := c.output("source-path")
+	if err != nil {
+		return nil, nil, err
+	}
+	root := strings.TrimRight(string(source), "\r\n")
+	if !filepath.IsAbs(root) {
+		return nil, nil, errors.New("expected an absolute chezmoi source path")
+	}
+	if err := c.checkExternals(root); err != nil {
+		return nil, nil, err
+	}
+	var files, deferred map[string]managedFile
+	if err := c.decode(&files, "managed", "--path-style=all", "--format=json", "--exclude=dirs"); err != nil {
+		return nil, nil, err
+	}
+	for path := range selected {
+		if _, ok := files[path]; !ok {
+			return nil, nil, fmt.Errorf("expected a managed home file: %q", path)
+		}
+	}
+	if err := c.decode(&deferred, "managed", "--path-style=all", "--format=json", "--exclude=dirs", "--include=externals,encrypted"); err != nil {
+		return nil, nil, err
+	}
+
+	statuses := make(map[string]string)
+	var targets []string
+	size := 0
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if len(selected) > 0 && !selected[path] {
+			continue
+		}
+		file := files[path]
+		if !filepath.IsLocal(path) || strings.ContainsAny(path, "\r\n") ||
+			filepath.Clean(file.Absolute) != filepath.Join(cfg.DestDir, path) {
+			return nil, nil, fmt.Errorf("invalid managed path %q", path)
+		}
+		if _, skip := deferred[path]; skip || strings.HasPrefix(filepath.Base(file.SourceAbsolute), "modify_") {
+			statuses[path] = "??"
+			continue
+		}
+		// Bound command lines for large selections on Windows.
+		if len(targets) > 0 && size+len(file.Absolute) > 24000 {
+			if err := c.readStatus(targets, statuses); err != nil {
+				return nil, nil, err
+			}
+			targets, size = targets[:0], 0
+		}
+		targets = append(targets, file.Absolute)
+		size += len(file.Absolute) + 3
+	}
+	if err := c.readStatus(targets, statuses); err != nil {
+		return nil, nil, err
+	}
+	return files, statuses, nil
+}
+
+func (c Client) readStatus(targets []string, statuses map[string]string) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	args := []string{"status", "--path-style=relative", "--exclude=dirs,encrypted,externals", "--recursive=false", "--"}
+	raw, err := c.output(append(args, targets...)...)
+	if err != nil {
+		return err
+	}
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if len(line) < 4 || line[2] != ' ' || !utf8.ValidString(line) || !filepath.IsLocal(line[3:]) {
+			return errors.New("unexpected chezmoi status output")
+		}
+		path := filepath.ToSlash(line[3:])
+		if _, exists := statuses[path]; exists {
+			return fmt.Errorf("duplicate status for %q", path)
+		}
+		statuses[path] = line[:2]
+	}
+	return nil
+}
+
+// chezmoi loads archives while discovering managed entries, even with
+// --exclude=externals and --refresh-externals=never. Check static manifests
+// before discovery, using chezmoi's format readers without rendering the file.
+func (c Client) checkExternals(root string) error {
+	source := os.DirFS(root)
+	return fs.WalkDir(source, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != "." && strings.HasPrefix(d.Name(), ".") && d.Name() != ".chezmoiexternals" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != ".chezmoiexternals" && !strings.HasPrefix(d.Name(), ".chezmoiexternal.") &&
+			!strings.Contains("/"+path, "/.chezmoiexternals/") {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("expected regular external manifest %q", path)
+		}
+		return c.checkManifest(source, path)
+	})
+}
+
+func (c Client) checkManifest(source fs.FS, path string) error {
+	data, err := fs.ReadFile(source, path)
+	if err != nil {
+		return err
+	}
+	// Even without a .tmpl suffix, chezmoi processes directives and templates.
+	if bytes.Contains(data, []byte("{{")) || bytes.Contains(data, []byte("chezmoi:template:")) {
+		return fmt.Errorf("templated external manifest %q needs review before discovery", path)
+	}
+	parse := map[string]string{
+		".toml": "fromToml", ".json": "fromJson", ".jsonc": "fromJsonc", ".yaml": "fromYaml", ".yml": "fromYaml",
+	}
+	parser, ok := parse[filepath.Ext(strings.TrimSuffix(path, ".tmpl"))]
+	if !ok {
+		return fmt.Errorf("unrecognized external manifest %q", path)
+	}
+	var entries map[string]map[string]any
+	template := fmt.Sprintf("{{ include %q | %s | toJson }}", path, parser)
+	if err := c.decode(&entries, "execute-template", template); err != nil {
+		return fmt.Errorf("check external manifest %q: %w", path, err)
+	}
+	for _, entry := range entries {
+		supported := false
+		for key, kind := range entry {
+			if !strings.EqualFold(key, "type") {
+				continue
+			}
+			if supported || (kind != "file" && kind != "git-repo") {
+				return fmt.Errorf("unsupported type in external manifest %q; review before discovery", path)
+			}
+			supported = true
+		}
+		if !supported {
+			return fmt.Errorf("missing type in external manifest %q", path)
+		}
+	}
+	return nil
+}

@@ -97,8 +97,9 @@ func TestPrintReport(t *testing.T) {
 			Changes: []syncer.Change{{Action: "review", Path: "conflict"}},
 		}, []string{"review", "conflict"}, "Checks passed"},
 		{"partial failure", syncer.Report{
-			Checked: true, Changes: []syncer.Change{change}, Applied: []string{"first"}, Error: "verify failed",
-		}, []string{"verified: first", "my file"}, "verified: my file"},
+			Checked: true, Changes: []syncer.Change{change}, Applied: []string{"first"},
+			Unverified: []string{"my file"}, Error: "verify failed",
+		}, []string{"verified: first", "written, recheck: my file"}, "verified: my file"},
 		{"blocked", syncer.Report{Error: "no upstream"}, nil, "No pending"},
 		{"git", syncer.Report{
 			Git: &syncer.Repository{Upstream: true, Ahead: 1, Behind: 2, Dirty: true},
