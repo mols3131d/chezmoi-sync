@@ -17,7 +17,9 @@ type Client struct {
 // Never pass child diagnostics or rendered contents through to the terminal.
 func (c Client) output(args ...string) ([]byte, error) {
 	flags := append([]string{"--no-tty", "--no-pager", "--color=false", "--force=false"}, c.flags...)
-	data, err := exec.Command("chezmoi", append(flags, args...)...).Output()
+	cmd := exec.Command("chezmoi", append(flags, args...)...)
+	cmd.Env = repositoryEnv()
+	data, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("chezmoi %s: %w", args[0], err)
 	}
@@ -36,10 +38,10 @@ func (c Client) decode(out any, args ...string) error {
 }
 
 type config struct {
-	DestDir, WorkingTree, Mode string
-	Git                        struct{ AutoAdd, AutoCommit, AutoPush bool }
-	Hooks                      map[string]json.RawMessage
-	Update                     struct{ Command string }
+	DestDir, SourceDir, WorkingTree, Mode string
+	Git                                   struct{ AutoAdd, AutoCommit, AutoPush bool }
+	Hooks                                 map[string]json.RawMessage
+	Update                                struct{ Command string }
 }
 
 func (c Client) config() (config, error) {
@@ -47,7 +49,7 @@ func (c Client) config() (config, error) {
 	if err := c.decode(&cfg, "dump-config", "--format=json"); err != nil {
 		return cfg, err
 	}
-	if !filepath.IsAbs(cfg.DestDir) || !filepath.IsAbs(cfg.WorkingTree) || cfg.Mode != "file" {
+	if !filepath.IsAbs(cfg.DestDir) || !filepath.IsAbs(cfg.SourceDir) || !filepath.IsAbs(cfg.WorkingTree) || cfg.Mode != "file" {
 		return cfg, errors.New("expected a chezmoi file-mode configuration with absolute paths")
 	}
 	if cfg.Git.AutoAdd || cfg.Git.AutoCommit || cfg.Git.AutoPush || len(cfg.Hooks) > 0 {
