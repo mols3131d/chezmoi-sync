@@ -134,5 +134,26 @@ func intercept(real string, args []string) int {
 		}
 		panic(err)
 	}
+	if mode == "move-root" && command == "dump" {
+		// Move the checkout only after a dry-run capture has completed.
+		// The next live operation must not target the replacement.
+		if _, err := os.Stat(log + ".armed"); err == nil {
+			if err := os.Remove(log + ".armed"); err != nil {
+				panic(err)
+			}
+			source := os.Getenv("TEST_SYNC_SOURCE")
+			if err := os.Rename(source, log+".saved"); err != nil {
+				panic(err)
+			}
+			if err := os.Symlink(log+".other", source); err != nil {
+				panic(err)
+			}
+		}
+	}
+	if mode == "move-root" && command == "re-add" {
+		if err := os.WriteFile(log+".armed", nil, 0o600); err != nil {
+			panic(err)
+		}
+	}
 	return 0
 }

@@ -8,6 +8,16 @@ import (
 	"testing"
 )
 
+func testRoot(t *testing.T, path string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	return root
+}
+
 func TestPublish(t *testing.T) {
 	before := digest([]byte("before"))
 	for _, tc := range []struct {
@@ -32,7 +42,7 @@ func TestPublish(t *testing.T) {
 				}
 				mode = info.Mode().Perm()
 			}
-			written, err := publish(dir, path, []byte("checked"), 0o600, tc.previous, mode)
+			written, err := publish(testRoot(t, dir), path, []byte("checked"), 0o600, tc.previous, mode)
 			if written != tc.success || (err == nil) != tc.success {
 				t.Fatalf("written=%t, expected success=%t: %v", written, tc.success, err)
 			}
@@ -56,7 +66,7 @@ func TestPublishPreservesChangedMode(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "file")
 	put(t, path, "before")
-	written, err := publish(filepath.Dir(path), path, []byte("checked"), 0o644, digest([]byte("before")), 0o644)
+	written, err := publish(testRoot(t, filepath.Dir(path)), path, []byte("checked"), 0o644, digest([]byte("before")), 0o644)
 	if written || !errors.Is(err, errChanged) {
 		t.Fatalf("permission change missed: %v", err)
 	}
@@ -85,7 +95,7 @@ func TestPublishAfterParentChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if written, err := publish(root, path, []byte("checked"), 0o600, digest([]byte("before")), seed.Mode().Perm()); written || err == nil {
+	if written, err := publish(testRoot(t, root), path, []byte("checked"), 0o600, digest([]byte("before")), seed.Mode().Perm()); written || err == nil {
 		t.Error("published through a changed parent")
 	}
 	expect(t, filepath.Join(outside, "file"), "before")
@@ -96,7 +106,7 @@ func TestPublishPreservesNewDirectory(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "file")
 	put(t, filepath.Join(path, "new"), "user data")
-	if written, err := publish(dir, path, []byte("checked"), 0o600, digest([]byte("before")), 0o600); written || err == nil {
+	if written, err := publish(testRoot(t, dir), path, []byte("checked"), 0o600, digest([]byte("before")), 0o600); written || err == nil {
 		t.Error("expected a conflict with the directory")
 	}
 	expect(t, filepath.Join(path, "new"), "user data")

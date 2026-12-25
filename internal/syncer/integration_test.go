@@ -235,6 +235,10 @@ func TestPlanInvalidated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := cfg.openRoots(); err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.closeRoots()
 	plan, err := f.plan(cfg, nil, true)
 	if err != nil || len(plan) != 1 || plan[0].Action != capture {
 		t.Fatalf("unexpected plan: %v %v", plan, err)

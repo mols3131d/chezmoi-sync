@@ -11,12 +11,12 @@ import (
 
 // Resolve each directory through an open handle to its parent. A path
 // checked before rendering may now contain a link to a different tree.
-func openParent(base, parent string) (*os.Root, error) {
-	rel, err := filepath.Rel(base, parent)
+func openParent(base *os.Root, parent string) (*os.Root, error) {
+	rel, err := filepath.Rel(base.Name(), parent)
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil, errors.New("parent outside sync root")
 	}
-	dir, err := os.OpenRoot(base)
+	dir, err := base.OpenRoot(".")
 	if err != nil || rel == "." {
 		return dir, err
 	}
@@ -45,7 +45,7 @@ func openParent(base, parent string) (*os.Root, error) {
 // overwrite an editor's save between the last check and the replacement.
 // Move the existing entry aside, inspect the entry actually moved, and
 // use a no-replace link so that a newly created path always wins.
-func publish(base, path string, data []byte, mode os.FileMode, previous string, previousMode os.FileMode) (written bool, err error) {
+func publish(base *os.Root, path string, data []byte, mode os.FileMode, previous string, previousMode os.FileMode) (written bool, err error) {
 	parent, name := filepath.Split(path)
 	dir, err := openParent(base, parent)
 	if err != nil {

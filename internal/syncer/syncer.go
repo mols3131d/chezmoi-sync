@@ -49,6 +49,12 @@ func (c Client) Run(req Request) (Report, error) {
 	if err != nil {
 		return result, err
 	}
+	if req.Apply {
+		if err := cfg.openRoots(); err != nil {
+			return result, err
+		}
+		defer cfg.closeRoots()
+	}
 	result.Git, err = gitStatus(cfg.WorkingTree)
 	if err != nil {
 		return result, err

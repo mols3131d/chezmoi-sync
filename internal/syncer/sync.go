@@ -180,6 +180,9 @@ func checkParents(root, path string, entries map[string]targetEntry) error {
 }
 
 func (c Client) writeFile(cfg config, item Change, result *Report) error {
+	if err := cfg.checkRoots(); err != nil {
+		return err
+	}
 	if item.Action == deploy {
 		parents, err := missingParents(cfg.DestDir, item.Path)
 		if err != nil {
@@ -195,14 +198,20 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 	if err != nil {
 		return err
 	}
-	root, path := cfg.DestDir, item.file.Absolute
+	if err := cfg.checkRoots(); err != nil {
+		return err
+	}
+	root, path := cfg.home, item.file.Absolute
 	mode, previous, previousMode := item.mode, item.home, item.homeMode
 	if item.Action == capture {
-		root, path = cfg.WorkingTree, item.file.SourceAbsolute
+		root, path = cfg.checkout, item.file.SourceAbsolute
 		mode, previous, previousMode = item.sourceMode, item.target, item.sourceMode
 	}
 	written, err := publish(root, path, data, mode, previous, previousMode)
 	if written {
+		if err == nil {
+			err = cfg.checkRoots()
+		}
 		if err == nil {
 			err = c.recordWrite(item, data)
 		}

@@ -369,6 +369,21 @@ func TestAlternateConfigFormat(t *testing.T) {
 	wantMissing(t, s.home, ".config/chezmoi/chezmoi.jsonc")
 }
 
+func TestCheckoutReplacedDuringCapture(t *testing.T) {
+	requireUnix(t)
+	s := newSandbox(t, buildCLI(t))
+	s.baseline(t, "example")
+	save(t, s.home, "example", "edited\n")
+	save(t, s.root, "calls.other/example", "before\n")
+	s = s.probe(t, "move-root")
+	s.env = append(s.env, "TEST_SYNC_SOURCE="+s.src)
+	r := s.json(t, "sync", "--apply")
+	checkFile(t, s.root, "calls.saved/example", "before\n")
+	checkFile(t, s.root, "calls.other/example", "before\n")
+	checkFile(t, s.home, "example", "edited\n")
+	r.expect(t, true, "changed since planning")
+}
+
 func TestSourceSubdirectory(t *testing.T) {
 	bin := buildCLI(t)
 	for _, kind := range []string{"file", "archive"} {

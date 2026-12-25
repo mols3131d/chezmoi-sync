@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 )
@@ -42,6 +43,41 @@ type config struct {
 	Git                                   struct{ AutoAdd, AutoCommit, AutoPush bool }
 	Hooks                                 map[string]json.RawMessage
 	Update                                struct{ Command string }
+
+	// Held from before planning until the last write has been verified.
+	home, checkout *os.Root
+}
+
+func (cfg *config) openRoots() error {
+	var err error
+	cfg.home, err = os.OpenRoot(cfg.DestDir)
+	if err != nil {
+		return err
+	}
+	cfg.checkout, err = os.OpenRoot(cfg.WorkingTree)
+	if err != nil {
+		cfg.home.Close()
+	}
+	return err
+}
+
+func (cfg config) closeRoots() {
+	cfg.checkout.Close()
+	cfg.home.Close()
+}
+
+func (cfg config) checkRoots() error {
+	for _, root := range []*os.Root{cfg.home, cfg.checkout} {
+		held, err := root.Stat(".")
+		if err != nil {
+			return err
+		}
+		current, err := os.Stat(root.Name())
+		if err != nil || !os.SameFile(held, current) {
+			return errChanged
+		}
+	}
+	return nil
 }
 
 func (c Client) config() (config, error) {
