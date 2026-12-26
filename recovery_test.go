@@ -192,6 +192,30 @@ func TestRecovery(t *testing.T) {
 		wantMissing(t, s.home, "example")
 		wantMissing(t, s.src, "example")
 	})
+	t.Run("changed source mode during recovery", func(t *testing.T) {
+		requireUnix(t)
+		s := newSandbox(t, bin)
+		s.baseline(t, "private_example")
+		save(t, s.home, "example", "edited\n")
+		s.probe(t, "fail-state").json(t, "sync", "--apply").expect(t, true, "chezmoi state")
+		s.json(t, "recover", "example").expect(t, true, "")
+		probe := s.probe(t, "chmod-source")
+		probe.env = append(probe.env, "TEST_SYNC_SOURCE="+filepath.Join(s.src, "private_example"))
+		result := probe.json(t, "recover", "--apply", "example")
+		if !strings.Contains(probe.calls(t), "source mode changed") {
+			t.Fatal("test did not change the source mode")
+		}
+		if result.Error == "" || len(result.Recovered) != 0 || len(result.Recovery) != 1 {
+			t.Fatalf("accepted a change during recovery: %+v", result)
+		}
+		s.json(t, "status").plan(t, "review example")
+		// Manually reconcile a different result before a new recovery.
+		save(t, s.src, "private_example", "resolved\n")
+		s.tool(t, "chezmoi", "apply")
+		s.json(t, "recover", "--apply", "example").expect(t, true, "")
+		checkFile(t, s.home, "example", "resolved\n")
+		s.json(t, "status").plan(t)
+	})
 	t.Run("changed baseline during recovery", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		s.baseline(t, "example")

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -245,6 +246,26 @@ func TestSyncContracts(t *testing.T) {
 			t.Fatalf("expected safe rejection, got %v", err)
 		}
 	})
+	t.Run("F06 concurrent private parent", func(t *testing.T) {
+		requireUnix(t)
+		s := newSandbox(t, bin)
+		save(t, s.src, "new/data", "data")
+		// Use a public target mode even under a restrictive test umask.
+		save(t, s.home, ".config/chezmoi/chezmoi.toml", "umask = 18\n")
+		probe := s.probe(t, "create-parent")
+		r := probe.json(t, "sync", "--apply")
+		if !strings.Contains(probe.calls(t), "created private parent") {
+			t.Fatal("test did not create a private parent")
+		}
+		checkFile(t, s.home, "new/other", "private\n")
+		if got := mode(t, filepath.Join(s.home, "new")); got != 0o700 {
+			t.Fatalf("changed permissions on a concurrent parent to %o", got)
+		}
+		if r.Error == "" || !slices.Equal(r.Failed, []string{"new/data"}) {
+			t.Fatalf("did not stop on a concurrent creation: %+v", r)
+		}
+		wantMissing(t, s.home, "new/data")
+	})
 	t.Run("F06 new private parent", func(t *testing.T) {
 		requireUnix(t)
 		s := newSandbox(t, bin)
@@ -256,6 +277,21 @@ func TestSyncContracts(t *testing.T) {
 		if mode(t, filepath.Join(s.home, ".new")) != 0o700 {
 			t.Fatal("new parent is not private")
 		}
+	})
+	t.Run("F06 parent baseline", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "private_new/sub/file", "data")
+		s.json(t, "sync", "--apply").expect(t, true, "", "new/sub/file")
+		s.json(t, "status").plan(t)
+		checkFile(t, s.home, "new/sub/file", "data")
+		// A later deletion of a directory created by sync is a conflict,
+		// even when a new child has no baseline of its own.
+		if err := os.Rename(filepath.Join(s.home, "new", "sub"), filepath.Join(s.root, "removed")); err != nil {
+			t.Fatal(err)
+		}
+		save(t, s.src, "private_new/sub/other", "next")
+		s.json(t, "sync", "--apply", "new/sub/other").expect(t, false, "chezmoi apply")
+		wantMissing(t, s.home, "new/sub")
 	})
 	for _, flag := range []string{"--dry-run", "--apply"} {
 		t.Run("F06 deleted parent conflict "+flag, func(t *testing.T) {

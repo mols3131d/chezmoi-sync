@@ -29,6 +29,46 @@ func TestSyncPolicies(t *testing.T) {
 			s.json(t, "status").plan(t, "apply a")
 		})
 	}
+	t.Run("command dependent removal", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.home, "foo", "keep\n")
+		save(t, s.src, "a", "first\n")
+		save(t, s.src, ".chezmoiremove", `{{ if ne .chezmoi.command "managed" }}foo{{ end }}`)
+		plan := s.json(t, "status")
+		result := s.json(t, "sync", "--apply")
+		wantMissing(t, s.home, "a")
+		plan.plan(t, "apply a", "review foo")
+		result.expect(t, false, "review required")
+		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
+		checkFile(t, s.home, "foo", "keep\n")
+		s.json(t, "status").plan(t, "review foo")
+	})
+	t.Run("argument dependent remaining", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		// Match the target name without depending on OS path separators.
+		save(t, s.src, "z.tmpl", `{{ if and (stat (joinPath .chezmoi.homeDir "a")) (not (hasSuffix "z" (last .chezmoi.args))) }}new{{ else }}old{{ end }}`)
+		s.tool(t, "chezmoi", "apply")
+		save(t, s.src, "a", "first\n")
+		result := s.json(t, "sync", "--apply")
+		result.expect(t, true, "remaining", "a")
+		if !slices.Equal(result.Remaining, []string{"z"}) {
+			t.Fatalf("missing follow-up %v", result.Remaining)
+		}
+		checkFile(t, s.home, "z", "old")
+		s.json(t, "status").plan(t, "review z")
+		s.json(t, "status", "z").plan(t)
+	})
+	t.Run("full status invalidates a written template", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "a.tmpl", `{{ if and (stat (joinPath .chezmoi.homeDir "b")) (eq .chezmoi.command "status") (eq (last .chezmoi.args) "--") }}new{{ else }}old{{ end }}`)
+		save(t, s.src, "b", "created")
+		result := s.json(t, "sync", "--apply")
+		result.expect(t, true, "final verification failed", "b")
+		if !slices.Equal(result.Unverified, []string{"a"}) || len(result.Remaining) != 0 {
+			t.Fatalf("duplicate or missing verification result: %+v", result)
+		}
+		checkFile(t, s.home, "a", "old")
+	})
 	t.Run("command dependent ignore", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "a", "first\n")
@@ -54,6 +94,19 @@ func TestSyncPolicies(t *testing.T) {
 			t.Fatalf("missing follow-up %v", result.Remaining)
 		}
 		checkFile(t, s.home, "z", "old")
+	})
+	t.Run("deferred full status", func(t *testing.T) {
+		requireUnix(t)
+		s := newSandbox(t, bin)
+		save(t, s.src, "modify_x", "#!/bin/sh\necho ran >> \"$HOME/observed\"\ncat\n")
+		save(t, s.src, "a", "first\n")
+		save(t, s.src, "z.tmpl", `{{ if eq (last .chezmoi.args) "--" }}new{{ else }}old{{ end }}`)
+		s.json(t, "status").plan(t, "apply a", "review x", "review z")
+		s.json(t, "sync", "--apply").expect(t, false, "review required")
+		save(t, s.src, ".chezmoiremove", `{{ if ne .chezmoi.command "managed" }}foo{{ end }}`)
+		s.json(t, "sync", "--apply").expect(t, false, "select paths explicitly")
+		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
+		wantMissing(t, s.home, "observed")
 	})
 	t.Run("command dependent modifier", func(t *testing.T) {
 		requireUnix(t)

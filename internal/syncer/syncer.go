@@ -149,6 +149,19 @@ func (c Client) refresh(cfg config, all bool, result *Report) error {
 	if err != nil {
 		return errors.Join(gitErr, fmt.Errorf("refresh after sync: %w", err))
 	}
+	// An argument-dependent template can disagree only on the final
+	// unrestricted status. A written path then belongs in unverified.
+	verified := result.Applied[:0]
+	var verifyErr error
+	for _, path := range result.Applied {
+		if _, changed := pending[path]; changed {
+			result.Unverified = append(result.Unverified, path)
+			verifyErr = errors.New("final verification failed: written paths still have pending changes")
+			continue
+		}
+		verified = append(verified, path)
+	}
+	result.Applied = verified
 	for _, group := range [][]string{result.Failed, result.Skipped, result.Unverified} {
 		for _, path := range group {
 			delete(pending, path)
@@ -156,9 +169,9 @@ func (c Client) refresh(cfg config, all bool, result *Report) error {
 	}
 	result.Remaining = slices.Sorted(maps.Keys(pending))
 	if len(result.Remaining) > 0 {
-		return errors.Join(gitErr, errors.New("remaining changes after sync; review the new plan"))
+		return errors.Join(gitErr, verifyErr, errors.New("remaining changes after sync; review the new plan"))
 	}
-	return gitErr
+	return errors.Join(gitErr, verifyErr)
 }
 
 func selection(home string, paths []string) (map[string]bool, error) {

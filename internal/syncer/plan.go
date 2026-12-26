@@ -25,7 +25,7 @@ type managedFile struct {
 
 type entry struct {
 	Type           string      `json:"type"`
-	ContentsSHA256 string      `json:"contentsSHA256"`
+	ContentsSHA256 string      `json:"contentsSHA256,omitempty"`
 	Mode           os.FileMode `json:"mode"`
 }
 
@@ -57,6 +57,7 @@ type Change struct {
 
 	file                       managedFile
 	base                       *entry
+	missing                    map[string]os.FileMode
 	home, target               string
 	mode, homeMode, sourceMode os.FileMode
 }
@@ -160,7 +161,8 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 		item.Reason = "special source"
 		return nil
 	}
-	if _, err := missingParents(cfg.DestDir, item.Path); err != nil {
+	missing, err := missingParents(cfg.DestDir, item.Path)
+	if err != nil {
 		item.Reason = "unsafe or inaccessible parent directory"
 		return nil
 	}
@@ -199,6 +201,18 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 		return nil
 	}
 	item.mode = dump[item.Path].Perm
+	if len(missing) > 0 {
+		item.missing = make(map[string]os.FileMode, len(missing))
+		for _, parent := range missing {
+			rel, err := filepath.Rel(cfg.DestDir, parent)
+			if err != nil {
+				return err
+			}
+			if dir := dump[filepath.ToSlash(rel)]; dir.Type == "dir" {
+				item.missing[parent] = dir.Perm
+			}
+		}
+	}
 	item.home, item.target = home, digest(target)
 	item.Action, item.Reason = item.decision(base, known)
 	// Without the empty_ attribute chezmoi interprets a whitespace-only

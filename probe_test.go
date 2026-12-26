@@ -153,8 +153,25 @@ func intercept(real string, args []string) int {
 		}
 		record("remapped")
 	}
+	if mode == "create-parent" && command == "source-path" && slices.Contains(args, "--") {
+		parent := filepath.Dir(args[len(args)-1])
+		if err := os.Mkdir(parent, 0o700); err == nil {
+			if err := os.WriteFile(filepath.Join(parent, "other"), []byte("private\n"), 0o600); err != nil {
+				panic(err)
+			}
+			record("created private parent")
+		} else if !os.IsExist(err) {
+			panic(err)
+		}
+	}
 	if set && mode == "lost-reply" {
 		return 23
+	}
+	if set && mode == "chmod-source" {
+		if err := os.Chmod(os.Getenv("TEST_SYNC_SOURCE"), 0o644); err != nil {
+			panic(err)
+		}
+		record("source mode changed")
 	}
 	if (mode == "reset-state" || mode == "reset-batch") && command == "verify" {
 		events, err := os.ReadFile(log)

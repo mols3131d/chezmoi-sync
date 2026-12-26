@@ -165,7 +165,7 @@ func (c Client) candidate(cfg config, item Change) ([]byte, error) {
 			return nil, errors.New("source changed or needs manual editing")
 		}
 		target = local
-	} else if err := checkParents(cfg.DestDir, item.Path, entries); err != nil {
+	} else if err := checkParents(cfg.DestDir, item, entries); err != nil {
 		return nil, err
 	}
 	if !utf8.Valid(target) || bytes.IndexByte(target, 0) >= 0 {
@@ -186,14 +186,18 @@ func (c Client) matchRendering(item Change, target []byte) (map[string]targetEnt
 	return entries, nil
 }
 
-func checkParents(root, path string, entries map[string]targetEntry) error {
-	for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
+func checkParents(root string, item Change, entries map[string]targetEntry) error {
+	for dir := filepath.Dir(item.Path); dir != "."; dir = filepath.Dir(dir) {
 		parent := entries[filepath.ToSlash(dir)]
 		if parent.Type != "dir" {
 			return fmt.Errorf("unknown parent %q; review required", dir)
 		}
-		info, err := os.Lstat(filepath.Join(root, dir))
+		path := filepath.Join(root, dir)
+		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
+			if mode, ok := item.missing[path]; !ok || mode != parent.Perm {
+				return fmt.Errorf("parent %q: %w", dir, errChanged)
+			}
 			continue // apply --dry-run checks for a deleted directory conflict.
 		}
 		if err != nil {
@@ -206,6 +210,42 @@ func checkParents(root, path string, entries map[string]targetEntry) error {
 	return nil
 }
 
+// A live apply can chmod or remove an entry created after the last
+// inspection. Only create a missing name and never adjust an existing one.
+func (c Client) createParent(cfg config, item Change, parent string) error {
+	mode, ok := item.missing[parent]
+	if !ok {
+		return fmt.Errorf("parent %q: %w", parent, errChanged)
+	}
+	if err := c.checkConfigTargets([]Change{item}); err != nil {
+		return err
+	}
+	if err := c.checkMapping(item); err != nil {
+		return err
+	}
+	if err := cfg.checkRoots(); err != nil {
+		return err
+	}
+	dir, err := openParent(cfg.home, filepath.Dir(parent))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	name := filepath.Base(parent)
+	perm := mode.Perm() &^ cfg.Umask.Perm()
+	if err := dir.Mkdir(name, perm); err != nil {
+		return fmt.Errorf("create parent without overwriting: %w", err)
+	}
+	info, err := dir.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !sameFileMode(info.Mode().Perm()&perm, info.Mode().Perm()) {
+		return fmt.Errorf("unexpected parent permissions: %w", errChanged)
+	}
+	return c.recordWrite(cfg, parent, entry{Type: "dir", Mode: os.ModeDir | info.Mode().Perm()})
+}
+
 func (c Client) writeFile(cfg config, item Change, result *Report) error {
 	if err := cfg.checkRoots(); err != nil {
 		return err
@@ -216,13 +256,7 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 			return err
 		}
 		for _, parent := range parents {
-			if err := c.checkConfigTargets([]Change{item}); err != nil {
-				return err
-			}
-			if err := c.checkMapping(item); err != nil {
-				return err
-			}
-			if _, err := c.run(cfg.journal.lock, "apply", "--include=dirs", "--recursive=false", "--error-on-conflict", "--", parent); err != nil {
+			if err := c.createParent(cfg, item, parent); err != nil {
 				return err
 			}
 		}
@@ -260,7 +294,7 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 			err = cfg.checkRoots()
 		}
 		if err == nil {
-			err = c.recordWrite(cfg, item, r.Expected)
+			err = c.recordWrite(cfg, item.file.Absolute, r.Expected)
 		}
 		if err == nil {
 			err = c.verifyWrite(item, r.SourceMode)
@@ -274,12 +308,12 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 
 // Using apply or re-add for the live file would reread the input after
 // scanning. Record the same entryState as a normal chezmoi file write.
-func (c Client) recordWrite(cfg config, item Change, expected entry) error {
+func (c Client) recordWrite(cfg config, path string, expected entry) error {
 	state, err := json.Marshal(expected)
 	if err != nil {
 		return err
 	}
-	key := filepath.ToSlash(item.file.Absolute)
+	key := filepath.ToSlash(path)
 	_, err = c.run(cfg.journal.lock, "state", "set", "--bucket=entryState", "--key="+key, "--value="+string(state))
 	return err
 }

@@ -64,12 +64,15 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 	}
 
 	statuses := make(map[string]string)
-	// A command-dependent ignore template can hide ordinary entries from
-	// managed but leave them pending in status. Only a full request may
-	// ask status for every file, and only when no modifier can run.
-	fullStatus := len(selected) == 0 && len(inventory.ignore.dynamic) > 0
+	// Managed and targeted status can both omit changes. Templates can
+	// depend on the command or its arguments, including in removal rules.
+	// Never issue a blanket status for a selection or a deferred writer.
+	fullStatus := len(selected) == 0
 	if fullStatus && (inventory.modifiers || len(inventory.externalDirs) > 0 || len(cfg.pending) > 0) {
-		return nil, nil, errors.New("cannot confirm a full listing with dynamic ignore rules and deferred paths; select paths explicitly")
+		if len(inventory.ignore.dynamic) > 0 || inventory.removals {
+			return nil, nil, errors.New("cannot confirm a full listing with ignore or removal rules and deferred paths; select paths explicitly")
+		}
+		fullStatus = false
 	}
 	var targets []string
 	size := 0
@@ -90,6 +93,7 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 			return nil, nil, fmt.Errorf("invalid managed path %q", path)
 		}
 		if _, skip := deferred[path]; skip || inventory.external(file.SourceAbsolute) ||
+			(len(selected) == 0 && !fullStatus && strings.HasSuffix(file.SourceAbsolute, ".tmpl")) ||
 			strings.HasPrefix(filepath.Base(file.SourceAbsolute), "modify_") {
 			statuses[path] = "??"
 			continue
@@ -139,7 +143,7 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 type sourceInventory struct {
 	creates, externalDirs map[string]bool
 	ignore                directoryIgnores
-	modifiers             bool
+	modifiers, removals   bool
 }
 
 // managed --include=externals does not list ordinary files in an
@@ -244,6 +248,10 @@ func (c Client) inspectSource(root string) (sourceInventory, error) {
 		}
 		if !inside && (d.Name() == ".chezmoiignore" || d.Name() == ".chezmoiignore.tmpl") {
 			return inventory.ignore.add(source, path, d)
+		}
+		if !inside && (d.Name() == ".chezmoiremove" || d.Name() == ".chezmoiremove.tmpl") {
+			inventory.removals = true
+			return nil
 		}
 		if !inside && strings.HasPrefix(d.Name(), "create_") {
 			inventory.creates[filepath.Join(root, path)] = true

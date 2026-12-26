@@ -22,16 +22,25 @@ func (c Client) recover(cfg config, apply bool, result *Report) error {
 		return nil
 	}
 	if record {
-		if err := c.recordWrite(cfg, item, r.Expected); err != nil {
+		if err := c.recordWrite(cfg, item.file.Absolute, r.Expected); err != nil {
 			return err
 		}
 	}
 	// Recheck after the child exits. A lost response or a concurrent edit
 	// must leave the same operation available to inspect on the next run.
-	if _, missing, err := c.reconcile(cfg, *r); err != nil {
+	confirmed, missing, err := c.reconcile(cfg, *r)
+	if err != nil {
 		return err
-	} else if missing {
+	}
+	if missing {
 		return errors.New("recovery could not confirm the recorded baseline")
+	}
+	// A user may have reconciled a different result before recovery. The
+	// second check must confirm that same result, including source mode,
+	// which is not part of chezmoi's destination baseline.
+	if confirmed.file != item.file || confirmed.expected() != item.expected() ||
+		!sameFileMode(confirmed.sourceMode, item.sourceMode) {
+		return errors.New("files or permissions changed during recovery; review again")
 	}
 	if err := j.clear(r); err != nil {
 		return err

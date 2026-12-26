@@ -50,7 +50,9 @@ For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchange
 
 ### Write boundary
 
-The CLI checks a file with Betterleaks and revalidates its content digest and source mapping before writing. The CLI uses chezmoi for rendering, conflict checks, directory creation and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
+The CLI checks a file with Betterleaks and revalidates its content digest and source mapping before writing. The CLI uses chezmoi for rendering, conflict checks and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
+
+The plan records the modes of missing parent directories. After chezmoi checks for deletion conflicts, the CLI creates each missing directory exclusively through its parent handle and records its directory baseline. If another program creates the name first, the CLI stops and leaves that entry and its permissions alone.
 
 [Configuration checks](../internal/syncer/config_targets.go) protect the active chezmoi configuration and its symlink target in both directions. Deploying a new config file in an XDG search directory can also change the next command. The checks compare the directories themselves, including aliases, so a sample config outside the search path can still be synced.
 
@@ -58,7 +60,7 @@ The CLI checks a file with Betterleaks and revalidates its content digest and so
 
 If a `create_` target cannot be read as a file, chezmoi 2.75 can report success with an incomplete managed list. Before trusting a full listing, the CLI checks that every discovered `create_` entry appears or is excluded by a static rule. A different command can interpret a dynamic ignore rule differently. Selections entirely present in the list remain usable.
 
-For a full request with dynamic ignore rules, the CLI compares changes from the managed paths with an independent full status. A mismatch needs review. The CLI avoids a full status when modifiers, external directories or unfinished paths would make it unsafe. A nested rule leaves static exclusions in unrelated sibling directories intact.
+For a full request, the CLI compares changes from the managed paths with an independent full status. Removal rules can depend on the command, and templates can depend on path arguments. A mismatch needs review. The CLI avoids an unrestricted status when modifiers, external directories or unfinished paths would make it unsafe. In that case it defers templates for review and requires an explicit selection if dynamic ignore rules or removal files could hide entries. A nested ignore rule leaves static exclusions in unrelated sibling directories intact.
 
 For a home edit, the new source mode is the old source mode restricted by chezmoi's effective umask. The journal stores that installed mode for verification and recovery. Windows compares only the read-only attribute in both steps. Linux refuses to change the original owner or group and checks for inherited POSIX ACLs on the staged file.
 
@@ -76,7 +78,7 @@ A writing command holds an exclusive lock from before planning. Child commands t
 
 Each file has its own recovery record, flushed before writing and retained through final verification. It identifies both roots, the path and direction, the staging location, earlier and later paths, the previous baseline, checked digest and modes. If the baseline becomes unreliable, the record already exists even if storage has run out. An interruption can leave several records. Review each path separately. Records contain no file contents. Retained originals and staged files may contain private data. Keep them out of version control.
 
-An interrupted step remains visible even when the source has disappeared from the managed list or the live files now agree. [Recovery](../internal/syncer/recover.go) compares the live files, source mapping, permissions and stored baseline. With explicit confirmation it can record a missing baseline for the checked result. It accepts a manual resolution when the files agree with the current recorded state. It never deletes a staging directory or guesses whether a missing file was intentionally removed.
+An interrupted step remains visible even when the source has disappeared from the managed list or the live files now agree. [Recovery](../internal/syncer/recover.go) compares the live files, source mapping, permissions and stored baseline. With explicit confirmation it can record a missing baseline for the checked result. It accepts a manual resolution when the files agree with the current recorded state. Both checks within one recovery must agree on the result and source permissions before the CLI clears the record. It never deletes a staging directory or guesses whether a missing file was intentionally removed.
 
 Writes are sequential. A full sync looks for newly pending paths after any write attempt. Even creating a parent directory can change another template's output. An explicit selection stays scoped. The tests simulate process termination on a running OS. They do not establish power-loss durability or atomic visibility across multiple files.
 
