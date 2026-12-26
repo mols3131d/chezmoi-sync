@@ -207,6 +207,47 @@ func TestSyncPolicies(t *testing.T) {
 		s.json(t, "sync", "--apply").expect(t, true, "", "external_pkg/file")
 		checkFile(t, s.home, "external_pkg/file", "safe\n")
 	})
+	for _, name := range []string{"directory", "ancestor", "relative chain", "config file"} {
+		t.Run("dangling config alias "+name, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			extra := filepath.Join(s.root, "extra")
+			s.env = append(s.env, "XDG_CONFIG_DIRS="+extra)
+			link := filepath.Join(extra, "chezmoi")
+			target := filepath.Join(s.home, "other-settings")
+			switch name {
+			case "ancestor":
+				link = extra
+			case "relative chain":
+				if err := os.Symlink(target, filepath.Join(s.root, "indirect")); err != nil {
+					t.Skipf("symlink permission: %v", err)
+				}
+				target = filepath.Join("..", "indirect")
+			case "config file":
+				link = filepath.Join(link, "chezmoi.toml")
+			}
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Skipf("symlink permission: %v", err)
+			}
+			save(t, s.src, "other-settings", "invalid config\n")
+			save(t, s.src, "unrelated", "ordinary file\n")
+			s.json(t, "status").plan(t, "apply other-settings", "apply unrelated")
+			if name == "config file" {
+				// A dangling active file already blocks writes independently
+				// of the search directory checks.
+				s.json(t, "sync", "--apply", "other-settings").expect(t, false, "cannot resolve the active chezmoi configuration")
+				wantMissing(t, s.home, "other-settings")
+				return
+			}
+			s.json(t, "sync", "--dry-run").expect(t, false, "review required for changes to the chezmoi config")
+			s.json(t, "sync", "--apply", "other-settings").expect(t, false, "review required for changes to the chezmoi config")
+			wantMissing(t, s.home, "other-settings")
+			s.json(t, "sync", "--apply", "unrelated").expect(t, true, "", "unrelated")
+			s.json(t, "status").plan(t, "apply other-settings")
+		})
+	}
 	for _, dir := range []string{".config", "extra"} {
 		t.Run("config directory as file "+dir, func(t *testing.T) {
 			s := newSandbox(t, bin)

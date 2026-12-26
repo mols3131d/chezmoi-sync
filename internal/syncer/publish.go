@@ -18,7 +18,11 @@ func snapshotParents(root *os.Root, target string, missing map[string]os.FileMod
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil, errChanged
 	}
-	parents := make(parentSnapshot)
+	rootInfo, err := root.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	parents := parentSnapshot{root.Name(): rootInfo}
 	for dir := filepath.Dir(rel); dir != "."; dir = filepath.Dir(dir) {
 		path := filepath.Join(root.Name(), dir)
 		if _, planned := missing[path]; planned {
@@ -40,9 +44,14 @@ func (p parentSnapshot) matches(path string, info os.FileInfo) bool {
 	return before != nil && os.SameFile(before, info) && before.Mode() == info.Mode() && sameOwner(before, info)
 }
 
-func (p parentSnapshot) check() error {
+func (p parentSnapshot) check(root *os.Root) error {
 	for path := range p {
-		info, err := os.Lstat(path)
+		stat := os.Lstat
+		if path == root.Name() {
+			// The configured root may itself be an alias. Check its target.
+			stat = os.Stat
+		}
+		info, err := stat(path)
 		if err != nil || !p.matches(path, info) {
 			return fmt.Errorf("parent %q: %w", path, errChanged)
 		}
@@ -58,8 +67,18 @@ func openParent(base *os.Root, parent string, expected parentSnapshot) (*os.Root
 		return nil, errors.New("parent outside sync root")
 	}
 	dir, err := base.OpenRoot(".")
-	if err != nil || rel == "." {
-		return dir, err
+	if err != nil {
+		return nil, err
+	}
+	if expected != nil {
+		info, err := dir.Stat(".")
+		if err != nil || !expected.matches(base.Name(), info) {
+			dir.Close()
+			return nil, fmt.Errorf("root %q: %w", base.Name(), errChanged)
+		}
+	}
+	if rel == "." {
+		return dir, nil
 	}
 	path := base.Name()
 	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
@@ -129,7 +148,7 @@ func publishStaged(base *os.Root, parents parentSnapshot, path string, data []by
 		return false, err
 	}
 	if previous == "" {
-		if err := parents.check(); err != nil {
+		if err := parents.check(base); err != nil {
 			return false, err
 		}
 		if err := dir.Link(next, name); err != nil {
@@ -192,7 +211,7 @@ func publishStaged(base *os.Root, parents parentSnapshot, path string, data []by
 	if digest(prior) != previous {
 		return false, errChanged
 	}
-	if err := parents.check(); err != nil {
+	if err := parents.check(base); err != nil {
 		return false, err
 	}
 	if err := old.install(next); err != nil {

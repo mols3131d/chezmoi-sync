@@ -171,6 +171,12 @@ func intercept(real string, args []string) int {
 		}
 		record("remapped")
 	}
+	if mode == "change-root-mode" && (command == "re-add" || command == "apply") && slices.Contains(args, "--dry-run") {
+		if err := os.Chmod(os.Getenv("TEST_SYNC_ROOT"), 0o755); err != nil {
+			panic(err)
+		}
+		record("root changed")
+	}
 	if (mode == "create-parent" && command == "source-path" && slices.Contains(args, "--")) ||
 		(mode == "early-parent" && command == "apply" && slices.Contains(args, "--dry-run")) {
 		parent := filepath.Dir(args[len(args)-1])

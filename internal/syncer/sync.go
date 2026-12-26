@@ -90,7 +90,7 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 		if i != len(result.Changes)-1 {
 			verifyErr = c.verifyWrite(item, record.SourceMode)
 		}
-		verifyErr = errors.Join(verifyErr, item.parents.check())
+		verifyErr = errors.Join(verifyErr, item.parents.check(item.writeRoot(cfg)))
 		for _, parent := range record.Parents {
 			path := filepath.Join(cfg.DestDir, parent)
 			verifyErr = errors.Join(verifyErr, c.checkBaseline(path, directoryState(cfg.created[path])))
@@ -294,7 +294,7 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 	if err := c.checkConfigTargets([]Change{item}); err != nil {
 		return err
 	}
-	root, path := cfg.home, item.file.Absolute
+	root, path := item.writeRoot(cfg), item.writeTarget()
 	mode, previous, previousMode := item.mode, item.home, item.homeMode
 	r := cfg.journal.current
 	if item.Action == capture {
@@ -305,7 +305,6 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 		if current.Umask != cfg.Umask {
 			return fmt.Errorf("umask changed: %w", errChanged)
 		}
-		root, path = cfg.checkout, item.file.SourceAbsolute
 		mode, previous, previousMode = r.SourceMode, item.target, item.sourceMode
 	}
 	if err := c.checkMapping(item); err != nil {

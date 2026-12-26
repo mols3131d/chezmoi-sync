@@ -70,6 +70,13 @@ func (item Change) writeTarget() string {
 	return item.file.Absolute
 }
 
+func (item Change) writeRoot(cfg config) *os.Root {
+	if item.Action == capture {
+		return cfg.checkout
+	}
+	return cfg.home
+}
+
 func (c Client) plan(cfg config, selected map[string]bool, requireChanges bool) ([]Change, error) {
 	files, statuses, err := c.selectedStatus(cfg, selected)
 	if err != nil {
@@ -238,11 +245,7 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 		}
 	}
 	if item.Action != review {
-		root := cfg.home
-		if item.Action == capture {
-			root = cfg.checkout
-		}
-		item.parents, err = snapshotParents(root, item.writeTarget(), item.missing)
+		item.parents, err = snapshotParents(item.writeRoot(cfg), item.writeTarget(), item.missing)
 		if err != nil {
 			item.Action, item.Reason = review, "unsafe or inaccessible write parent"
 		}

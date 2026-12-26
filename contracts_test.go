@@ -251,6 +251,39 @@ func TestSyncContracts(t *testing.T) {
 			t.Fatalf("expected safe rejection, got %v", err)
 		}
 	})
+	for _, direction := range []string{"apply", "re-add"} {
+		for _, target := range []string{"file", "new/file"} {
+			t.Run("F06 root mode "+direction+" "+target, func(t *testing.T) {
+				requireUnix(t)
+				s := newSandbox(t, bin)
+				root := s.home
+				if direction == "re-add" {
+					s.baseline(t, target)
+					save(t, s.home, target, "private edit\n")
+					root = s.src
+				} else {
+					save(t, s.src, target, "private edit\n")
+				}
+				if err := os.Chmod(root, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				probe := s.probe(t, "change-root-mode")
+				probe.env = append(probe.env, "TEST_SYNC_ROOT="+root)
+				result := probe.json(t, "sync", "--apply", target)
+				if !strings.Contains(probe.calls(t), "root changed") || mode(t, root) != 0o755 {
+					t.Fatal("test did not change the root mode")
+				}
+				if result.Error == "" || !slices.Equal(result.Failed, []string{target}) || len(result.Applied) != 0 {
+					t.Fatalf("did not reject a changed root: %+v", result)
+				}
+				if direction == "re-add" {
+					checkFile(t, s.src, target, "before\n")
+				} else {
+					wantMissing(t, s.home, strings.Split(target, "/")[0])
+				}
+			})
+		}
+	}
 	t.Run("F06 parent before write", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "new/data", "data")

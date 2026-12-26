@@ -107,7 +107,55 @@ func configSearchDirs(active string) ([]string, error) {
 		}
 		dirs = append(dirs, filepath.Join(root, "chezmoi"))
 	}
+	for i, dir := range dirs {
+		resolved, err := resolveConfigDir(dir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve chezmoi configuration directory: %w", err)
+		}
+		dirs[i] = resolved
+	}
 	return dirs, nil
+}
+
+// A dangling directory symlink can point at the very name about to be
+// created. Resolve each link before comparing missing components. Keep
+// relative link targets relative to the directory that contains the link.
+func resolveConfigDir(path string) (string, error) {
+	volume := filepath.VolumeName(path)
+	dir := volume + string(filepath.Separator)
+	parts := strings.Split(filepath.ToSlash(path[len(volume):]), "/")
+	links := 0
+	for len(parts) > 0 {
+		part := parts[0]
+		parts = parts[1:]
+		if part == "" || part == "." {
+			continue
+		}
+		next := filepath.Join(dir, part)
+		info, err := os.Lstat(next)
+		if err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		if info == nil || info.Mode()&os.ModeSymlink == 0 {
+			dir = next
+			continue
+		}
+		links++
+		if links > 255 {
+			return "", errors.New("too many symbolic links")
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		if filepath.IsAbs(target) {
+			volume := filepath.VolumeName(target)
+			dir = volume + string(filepath.Separator)
+			target = target[len(volume):]
+		}
+		parts = append(strings.Split(filepath.ToSlash(target), "/"), parts...)
+	}
+	return dir, nil
 }
 
 // Compare existing ancestors when a matching suffix has yet to be created.
