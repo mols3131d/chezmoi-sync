@@ -22,19 +22,8 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 			return errors.New("review required; resolve or select individual safe paths")
 		}
 	}
-	// Do not deploy a configuration that changes the meaning (including
-	// hooks and Git automation) of subsequent chezmoi invocations.
-	active, err := c.output("execute-template", "{{ .chezmoi.configFile }}")
-	if err != nil {
+	if err := c.checkConfigTargets(result.Changes); err != nil {
 		return err
-	}
-	if !filepath.IsAbs(string(active)) {
-		return errors.New("cannot identify the active chezmoi configuration")
-	}
-	for _, item := range result.Changes {
-		if item.Action == deploy && isConfigFile(string(active), item.file.Absolute) {
-			return fmt.Errorf("%q: review required for changes to the chezmoi config", item.Path)
-		}
 	}
 	// Finish every check before the first write, including on a dry run.
 	for _, item := range result.Changes {
@@ -122,11 +111,48 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 	return writeErr
 }
 
+// The active config can be a symlink into either tree. Check the actual
+// write target before preflight and again after rendering each file.
+func (c Client) checkConfigTargets(items []Change) error {
+	raw, err := c.output("execute-template", "{{ .chezmoi.configFile }}")
+	if err != nil {
+		return err
+	}
+	active := string(raw)
+	if !filepath.IsAbs(active) {
+		return errors.New("cannot identify the active chezmoi configuration")
+	}
+	configInfo, err := os.Stat(active)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if os.IsNotExist(err) {
+		if _, linkErr := os.Lstat(active); !os.IsNotExist(linkErr) {
+			return errors.New("cannot resolve the active chezmoi configuration")
+		}
+	}
+	for _, item := range items {
+		path := item.file.Absolute
+		if item.Action == capture {
+			path = item.file.SourceAbsolute
+		}
+		match := strings.EqualFold(filepath.Clean(path), filepath.Clean(active)) || (item.Action == deploy && isConfigFile(active, path))
+		if !match && configInfo != nil {
+			info, err := os.Stat(path)
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			match = info != nil && os.SameFile(configInfo, info)
+		}
+		if match {
+			return fmt.Errorf("%q: review required for changes to the chezmoi config", item.Path)
+		}
+	}
+	return nil
+}
+
 func isConfigFile(active, path string) bool {
 	active, path = filepath.Clean(active), filepath.Clean(path)
-	if strings.EqualFold(active, path) {
-		return true
-	}
 	// Another supported extension can take precedence on the next lookup.
 	switch strings.ToLower(filepath.Base(path)) {
 	case "chezmoi.json", "chezmoi.jsonc", "chezmoi.yaml", "chezmoi.yml", "chezmoi.toml":
@@ -135,6 +161,19 @@ func isConfigFile(active, path string) bool {
 			strings.EqualFold(filepath.Base(filepath.Dir(path)), "chezmoi")
 	}
 	return false
+}
+
+// A new .chezmoiroot can select different source files with identical
+// contents and modes. Only the original path was checked by Betterleaks.
+func (c Client) checkMapping(item Change) error {
+	source, err := c.output("source-path", "--", item.file.Absolute)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(strings.TrimRight(string(source), "\r\n")) != filepath.Clean(item.file.SourceAbsolute) {
+		return fmt.Errorf("source mapping changed: %w", errChanged)
+	}
+	return nil
 }
 
 // Revalidate both sides, modes, and parent protection. Rendered contents
@@ -229,6 +268,9 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 			return err
 		}
 		for _, parent := range parents {
+			if err := c.checkMapping(item); err != nil {
+				return err
+			}
 			if _, err := c.run(cfg.journal.lock, "apply", "--include=dirs", "--recursive=false", "--error-on-conflict", "--", parent); err != nil {
 				return err
 			}
@@ -236,6 +278,12 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 	}
 	data, err := c.candidate(cfg, item)
 	if err != nil {
+		return err
+	}
+	if err := c.checkConfigTargets([]Change{item}); err != nil {
+		return err
+	}
+	if err := c.checkMapping(item); err != nil {
 		return err
 	}
 	if err := cfg.checkRoots(); err != nil {

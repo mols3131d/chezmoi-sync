@@ -124,7 +124,9 @@ func (c Client) Run(req Request) (Report, error) {
 		return result, errors.New("checkout is behind its cached upstream; update and review first")
 	}
 	err = c.sync(cfg, req.Apply, &result)
-	if len(result.Applied)+len(result.Unverified) > 0 {
+	// An attempted write can create parents and change template output
+	// even if no file was installed.
+	if req.Apply && result.Checked {
 		err = errors.Join(err, c.refresh(cfg, len(selected) == 0, &result))
 	}
 	return result, err

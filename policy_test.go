@@ -1,13 +1,104 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
 func TestSyncPolicies(t *testing.T) {
 	bin := buildCLI(t)
+	for _, direction := range []string{"apply", "re-add"} {
+		t.Run("remapped "+direction, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			save(t, s.src, ".chezmoiroot", "first\n")
+			s.baseline(t, "first/item", "second/item")
+			home, source := "edited\n", "before\n"
+			if direction == "apply" {
+				home, source = "before\n", "edited\n"
+				save(t, s.src, "first/item", source)
+				save(t, s.src, "second/item", source)
+			} else {
+				save(t, s.home, "item", home)
+			}
+			baseline := func() string {
+				return s.tool(t, "chezmoi", "state", "get", "--bucket=entryState", "--key="+filepath.ToSlash(filepath.Join(s.home, "item")))
+			}
+			before := baseline()
+			p := s.probe(t, "remap")
+			p.env = append(p.env, "TEST_SYNC_SOURCE="+s.src)
+			r := p.json(t, "sync", "--apply", "item")
+			if !strings.Contains(p.calls(t), "remapped") {
+				t.Fatal("source was not remapped")
+			}
+			checkFile(t, s.home, "item", home)
+			checkFile(t, s.src, "first/item", source)
+			checkFile(t, s.src, "second/item", source)
+			if baseline() != before || len(r.Unverified)+len(r.Recovery) > 0 {
+				t.Error("recorded a write to a stale mapping")
+			}
+			r.expect(t, true, "changed since planning")
+		})
+		t.Run("active config alias "+direction, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			const original = "# original\n"
+			const edit = "# new configuration\n"
+			save(t, s.src, "profile.toml", original)
+			s.tool(t, "chezmoi", "apply")
+			from, to := s.src, s.home
+			if direction == "re-add" {
+				from, to = s.home, s.src
+			}
+			active := s.tool(t, "chezmoi", "execute-template", "{{ .chezmoi.configFile }}")
+			rel, err := filepath.Rel(s.root, active)
+			if err != nil || !filepath.IsLocal(rel) {
+				t.Fatal("config is outside the sandbox")
+			}
+			if err := os.MkdirAll(filepath.Dir(active), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(to, "profile.toml"), active); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlink permission: %v", err)
+				}
+				t.Fatal(err)
+			}
+			save(t, from, "profile.toml", edit)
+			for _, flag := range []string{"--dry-run", "--apply"} {
+				r := s.json(t, "sync", flag)
+				checkFile(t, to, "profile.toml", original)
+				checkFile(t, from, "profile.toml", edit)
+				r.expect(t, false, "review required for changes to the chezmoi config")
+			}
+		})
+	}
+	for _, scope := range []string{"all", "explicit"} {
+		t.Run("parent only "+scope, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			const body = `{{ if stat (joinPath .chezmoi.homeDir "subdir") }}new{{ else }}old{{ end }}`
+			save(t, s.src, "z.tmpl", body)
+			s.tool(t, "chezmoi", "apply")
+			save(t, s.src, "subdir/test.tmpl", body)
+			args := []string{"sync", "--apply"}
+			var remaining []string
+			if scope == "explicit" {
+				args = append(args, "subdir/test")
+			} else {
+				remaining = []string{"z"}
+			}
+			r := s.json(t, args...)
+			r.expect(t, true, "changed since planning")
+			if !slices.Equal(r.Failed, []string{"subdir/test"}) || !slices.Equal(r.Remaining, remaining) {
+				t.Fatalf("unexpected result: %+v", r)
+			}
+			wantMissing(t, s.home, "subdir/test")
+			checkFile(t, s.home, "z", "old")
+			s.json(t, "status").plan(t, "apply subdir/test", "apply z")
+		})
+	}
 	for _, side := range []string{"home", "source"} {
 		t.Run("F08 path rules "+side, func(t *testing.T) {
 			s := newSandbox(t, bin)

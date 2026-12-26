@@ -50,7 +50,7 @@ For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchange
 
 ### Write boundary
 
-The CLI checks a file with Betterleaks and revalidates its content digest before writing. It uses chezmoi for rendering, conflict checks, directory creation and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
+The CLI checks a file with Betterleaks and revalidates its content digest and source mapping before writing. The write target in either direction must be distinct from the active chezmoi configuration, including its symlink target. The CLI uses chezmoi for rendering, conflict checks, directory creation and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
 
 [File installation](../internal/syncer/publish.go) stages the checked bytes in the parent directory. An existing file moves aside for a content and mode check. A hard link publishes the new file only if the name is still available. Another writer can create the name in that interval. Keep any displaced original if restoring it would overwrite the new file.
 
@@ -66,7 +66,7 @@ Before each file, a flushed record replaces the preceding step of the batch. It 
 
 An interrupted step remains visible even when the source has disappeared from the managed list or the live files now agree. [Recovery](../internal/syncer/recover.go) compares the live files, source mapping, permissions and stored baseline. With explicit confirmation it can record a missing baseline for the checked result. It accepts a manual resolution when the files agree with the current recorded state. It never deletes a staging directory or guesses whether a missing file was intentionally removed.
 
-Writes are sequential. A full sync looks for newly pending paths after a complete or partial write. An explicit selection stays scoped. The tests simulate process termination on a running OS. They do not establish power-loss durability or atomic visibility across multiple files.
+Writes are sequential. A full sync looks for newly pending paths after any write attempt. Even creating a parent directory can change another template's output. An explicit selection stays scoped. The tests simulate process termination on a running OS. They do not establish power-loss durability or atomic visibility across multiple files.
 
 ## Development tools
 

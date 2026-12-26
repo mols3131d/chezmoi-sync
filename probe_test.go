@@ -147,6 +147,12 @@ func intercept(real string, args []string) int {
 		}
 		panic(err)
 	}
+	if mode == "remap" && (command == "re-add" || command == "apply") && slices.Contains(args, "--dry-run") {
+		if err := os.WriteFile(filepath.Join(os.Getenv("TEST_SYNC_SOURCE"), ".chezmoiroot"), []byte("second\n"), 0o600); err != nil {
+			panic(err)
+		}
+		record("remapped")
+	}
 	if set && mode == "lost-reply" {
 		return 23
 	}
