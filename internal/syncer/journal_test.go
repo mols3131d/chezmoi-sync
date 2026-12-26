@@ -28,7 +28,7 @@ func TestJournalMetadata(t *testing.T) {
 		}
 	}
 	put(t, filepath.Join(home, stateDir, "run-broken.json"), "{")
-	if err := j.load(nil, &Report{}); err == nil || !strings.Contains(err.Error(), "invalid recovery") {
+	if err := j.load(nil, false, &Report{}); err == nil || !strings.Contains(err.Error(), "invalid recovery") {
 		t.Fatalf("accepted a truncated record: %v", err)
 	}
 }

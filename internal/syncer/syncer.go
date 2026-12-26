@@ -77,7 +77,7 @@ func (c Client) Run(req Request) (Report, error) {
 	if j.dir != nil {
 		cfg.journal = j
 	}
-	if err := j.load(selected, &result); err != nil {
+	if err := j.load(selected, req.Command == "sync", &result); err != nil {
 		return result, err
 	}
 	if len(result.Recovery) > 0 && req.Command != "recover" {

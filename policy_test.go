@@ -98,6 +98,19 @@ func TestSyncPolicies(t *testing.T) {
 		}
 		checkFile(t, s.home, "a", "old")
 	})
+	t.Run("command dependent mapping", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "a", "first\n")
+		save(t, s.src, "b", "second\n")
+		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n{{ if eq .chezmoi.command \"source-path\" }}b{{ end }}\n")
+		preview := s.json(t, "sync", "--dry-run")
+		result := s.json(t, "sync", "--apply")
+		wantMissing(t, s.home, "a")
+		wantMissing(t, s.home, "b")
+		preview.expect(t, false, "source-path")
+		result.expect(t, false, "source-path")
+		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
+	})
 	t.Run("command dependent ignore", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "a", "first\n")

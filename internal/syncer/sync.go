@@ -30,6 +30,9 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 	}
 	// Finish every check before the first write, including on a dry run.
 	for _, item := range result.Changes {
+		if err := c.checkMapping(item); err != nil {
+			return fmt.Errorf("%q: %w", item.Path, err)
+		}
 		data, err := c.candidate(cfg, item)
 		if err != nil {
 			return fmt.Errorf("%q: %w", item.Path, err)
@@ -128,6 +131,23 @@ func (c Client) checkMapping(item Change) error {
 // Revalidate both sides, modes, and parent protection. Rendered contents
 // must still have exactly the digest checked by the preflight scan.
 func (c Client) candidate(cfg config, item Change) ([]byte, error) {
+	data, err := c.checkedBytes(cfg, item)
+	if err != nil {
+		return nil, err
+	}
+	if !textFile(data) {
+		return nil, errors.New("automatic sync requires a text file")
+	}
+	return data, nil
+}
+
+func textFile(data []byte) bool {
+	return utf8.Valid(data) && bytes.IndexByte(data, 0) < 0
+}
+
+// Recovery can confirm a manual resolution in any encoding. Only a
+// candidate for automatic installation has to pass the text policy.
+func (c Client) checkedBytes(cfg config, item Change) ([]byte, error) {
 	f := item.file
 	if _, err := missingParents(cfg.DestDir, item.Path); err != nil {
 		return nil, err
@@ -177,9 +197,6 @@ func (c Client) candidate(cfg config, item Change) ([]byte, error) {
 	} else if err := checkParents(cfg, item, entries); err != nil {
 		return nil, err
 	}
-	if !utf8.Valid(target) || bytes.IndexByte(target, 0) >= 0 {
-		return nil, errors.New("automatic sync requires a text file")
-	}
 	return target, nil
 }
 
@@ -189,7 +206,9 @@ func (c Client) matchRendering(item Change, target []byte) (map[string]targetEnt
 		return nil, err
 	}
 	file := entries[item.Path]
-	if file.Type != "file" || file.Perm != item.mode || file.Contents != string(target) {
+	// JSON cannot faithfully represent arbitrary file bytes. The raw
+	// output of cat and the installed digest are checked separately.
+	if file.Type != "file" || file.Perm != item.mode || (textFile(target) && file.Contents != string(target)) {
 		return nil, errors.New("inconsistent rendering or file mode; review required")
 	}
 	return entries, nil

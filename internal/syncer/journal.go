@@ -182,9 +182,23 @@ func (r intent) valid() bool {
 		r.Expected.Type == "file" && len(r.Expected.ContentsSHA256) == 64
 }
 
+// A pending file can become a directory or vice versa before recovery.
+// Compare whole path components and respect Windows path casing.
+func overlapsSelection(path string, selected map[string]bool) bool {
+	for other := range selected {
+		if rel, err := filepath.Rel(path, other); err == nil && filepath.IsLocal(rel) {
+			return true
+		}
+		if rel, err := filepath.Rel(other, path); err == nil && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+	return false
+}
+
 // Keep the records discoverable even if a displaced source no longer appears
 // in chezmoi managed. Never use a stored filename as a target for file writes.
-func (j *journal) load(selected map[string]bool, report *Report) error {
+func (j *journal) load(selected map[string]bool, syncing bool, report *Report) error {
 	if j.dir == nil {
 		return nil
 	}
@@ -208,7 +222,7 @@ func (j *journal) load(selected map[string]bool, report *Report) error {
 		if json.Unmarshal(data, &r) != nil || !r.valid() {
 			return fmt.Errorf("invalid recovery record %q; inspect before syncing", name)
 		}
-		if len(selected) > 0 && !selected[r.Path] {
+		if len(selected) > 0 && !selected[r.Path] && !(syncing && overlapsSelection(r.Path, selected)) {
 			// Another selected file may depend on an interrupted directory
 			// creation. The plan can check its baseline without rendering
 			// the unfinished file or changing the selection.

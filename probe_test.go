@@ -90,8 +90,15 @@ func intercept(real string, args []string) int {
 	if set && mode == "fail-state" {
 		return 23
 	}
-	if strings.HasPrefix(mode, "change-parent-") && command == "source-path" &&
-		slices.Contains(args, "--") && filepath.Base(args[len(args)-1]) == "b" {
+	// Distinguish the last mapping lookup from the identical preflight
+	// lookup, including when several files share a parent.
+	liveMapping := false
+	if (mode == "create-parent" || strings.HasPrefix(mode, "change-parent-")) &&
+		command == "source-path" && slices.Contains(args, "--") {
+		checked, err := os.ReadFile(log + ".preview")
+		liveMapping = err == nil && string(checked) == args[len(args)-1]
+	}
+	if strings.HasPrefix(mode, "change-parent-") && liveMapping && filepath.Base(args[len(args)-1]) == "b" {
 		parent := filepath.Dir(args[len(args)-1])
 		if mode != "change-parent-chmod" {
 			if err := os.Rename(parent, parent+".saved"); err != nil {
@@ -177,7 +184,12 @@ func intercept(real string, args []string) int {
 		}
 		record("root changed")
 	}
-	if (mode == "create-parent" && command == "source-path" && slices.Contains(args, "--")) ||
+	if (mode == "create-parent" || strings.HasPrefix(mode, "change-parent-")) && command == "apply" && slices.Contains(args, "--dry-run") {
+		if err := os.WriteFile(log+".preview", []byte(args[len(args)-1]), 0o600); err != nil {
+			panic(err)
+		}
+	}
+	if (mode == "create-parent" && liveMapping) ||
 		(mode == "early-parent" && command == "apply" && slices.Contains(args, "--dry-run")) {
 		parent := filepath.Dir(args[len(args)-1])
 		if err := os.Mkdir(parent, 0o700); err == nil {

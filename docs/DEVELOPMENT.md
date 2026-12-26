@@ -50,7 +50,7 @@ For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchange
 
 ### Write boundary
 
-The CLI checks a file with Betterleaks and revalidates its content digest and source mapping before writing. The CLI uses chezmoi for rendering, conflict checks and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
+The CLI checks every selected source mapping during preflight, checks each file with Betterleaks and revalidates its content digest and mapping before writing. The CLI uses chezmoi for rendering, conflict checks and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
 
 The plan records the identity and mode of existing parent directories, including the destination or checkout root, and the intended modes of missing parents. After chezmoi checks for deletion conflicts, the CLI creates each missing directory exclusively through its parent handle and records its directory baseline. If another program creates the name first, the CLI stops and leaves that entry and its permissions alone. Files in one batch can share a directory created by that batch while its identity and mode still match. The CLI checks the opened directories against these records before staging and checks the path again before publishing.
 
@@ -79,6 +79,8 @@ A writing command holds an exclusive lock from before planning. Child commands t
 Each file has its own recovery record, flushed before writing and retained through final verification. It identifies both roots, the path and direction, the staging location, earlier and later paths, the previous baseline, checked digest and modes. If the baseline becomes unreliable, the record already exists even if storage has run out. An interruption can leave several records. Review each path separately. Records contain no file contents. Retained originals and staged files may contain private data. Keep them out of version control.
 
 An interrupted step remains visible even when the source has disappeared from the managed list or the live files now agree. [Recovery](../internal/syncer/recover.go) compares the live files, source mapping, permissions and stored baseline. With explicit confirmation it can record a missing baseline for the checked result. It accepts a manual resolution when the files agree with the current recorded state. Both checks within one recovery must agree on the result and source permissions before the CLI clears the record. It never deletes a staging directory or guesses whether a missing file was intentionally removed.
+
+An unfinished path also blocks writing its ancestors and descendants. To confirm a completed removal, the CLI checks the managed list including directories and looks up the path with both `source-path` and `status --include=none`. Only a missing mapping in every lookup qualifies. Unlike automatic installation, confirming a manual resolution accepts a different encoding when the raw rendered bytes, installed file and current baseline agree.
 
 The journal also lists planned parent directories. The CLI checks their baselines after creation and at final verification. If recording a new parent fails, the file remains uninstalled and the journal prevents retrying it or writing under a parent without a baseline. Recovery requires manual reconciliation of any such directory with chezmoi.
 

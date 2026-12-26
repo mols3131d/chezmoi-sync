@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // Recovery never installs file contents, removes staged files, or infers a
@@ -80,7 +82,10 @@ func (c Client) reconcile(cfg config, r intent) (Change, bool, error) {
 		return item, false, errors.New("both files and permissions must agree")
 	}
 	item.Action = r.Action
-	if _, err := c.candidate(cfg, item); err != nil {
+	if err := c.checkMapping(item); err != nil {
+		return item, false, err
+	}
+	if _, err := c.checkedBytes(cfg, item); err != nil {
 		return item, false, err
 	}
 	if err := c.verify(item); err != nil {
@@ -128,6 +133,34 @@ func (r intent) checkParentState(cfg config, state map[string]entry, removed boo
 // A user may have deliberately finished removing the file with chezmoi.
 // Only acknowledge a completed removal. Never delete a file or a state key.
 func (c Client) confirmRemoval(cfg config, r intent) error {
+	// The normal selection omits directories, and a templated ignore
+	// rule may hide entries from a subset of commands.
+	var managed map[string]managedFile
+	if err := c.decode(&managed, "managed", "--path-style=all", "--format=json", "--exclude=none"); err != nil {
+		return err
+	}
+	if _, ok := managed[r.Path]; ok {
+		return errors.New("path is still managed")
+	}
+	target := filepath.Join(cfg.DestDir, r.Path)
+	// With no included types, status performs target lookup without
+	// evaluating the contents of a replacement entry.
+	for _, args := range [][]string{
+		{"source-path", "--", target},
+		{"status", "--include=none", "--recursive=false", "--", target},
+	} {
+		_, err := c.output(args...)
+		if err == nil {
+			return errors.New("source mapping still exists")
+		}
+		// Only the explicit negative lookup confirms absence. Never
+		// treat a command failure or malformed configuration as removal.
+		exit, ok := errors.AsType[*exec.ExitError](err)
+		if !ok || exit.ExitCode() != 1 ||
+			!strings.HasSuffix(filepath.ToSlash(strings.TrimSpace(string(exit.Stderr))), filepath.ToSlash(target)+": not managed") {
+			return errors.New("could not confirm absence of the source mapping")
+		}
+	}
 	source, err := filepath.Rel(cfg.WorkingTree, r.Source)
 	if err != nil || !filepath.IsLocal(source) {
 		return errors.New("unexpected source location")

@@ -59,6 +59,84 @@ func TestInterruptedWriter(t *testing.T) {
 
 func TestRecovery(t *testing.T) {
 	bin := buildCLI(t)
+	for _, kind := range []string{"directory", "hidden mapping", "status only"} {
+		t.Run("removal with "+kind, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			save(t, s.src, "app", "initial\n")
+			s.probe(t, "fail-state").json(t, "sync", "--apply", "app").expect(t, true, "chezmoi state")
+			for _, dir := range []string{s.home, s.src} {
+				if err := os.Remove(filepath.Join(dir, "app")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind == "directory" {
+				save(t, s.src, "private_app/config", "replacement\n")
+			} else if kind == "status only" {
+				save(t, s.src, "private_app", "replacement\n")
+				save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n{{ if ne .chezmoi.command \"status\" }}app{{ end }}\n")
+			} else {
+				save(t, s.src, "private_app", "replacement\n")
+				save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n{{ if eq .chezmoi.command \"managed\" }}app{{ end }}\n")
+			}
+			s.tool(t, "chezmoi", "status", "--recursive=false", "--", filepath.Join(s.home, "app"))
+			s.json(t, "recover", "app").expect(t, false, "review")
+			s.json(t, "recover", "--apply", "app").expect(t, false, "review")
+			s.json(t, "sync", "--apply").expect(t, false, "recover")
+			wantMissing(t, s.home, "app")
+		})
+	}
+	for _, path := range []string{"app", "app/config"} {
+		t.Run("overlapping selection "+path, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			save(t, s.src, path, "initial\n")
+			s.probe(t, "fail-state").json(t, "sync", "--apply", path).expect(t, true, "chezmoi state")
+			if err := os.Remove(filepath.Join(s.home, "app")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(s.src, path)); err != nil {
+				t.Fatal(err)
+			}
+			next := "app/config"
+			if path != "app" {
+				next = "app"
+				if err := os.Remove(filepath.Join(s.src, "app")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save(t, s.src, "private_"+next, "replacement\n")
+			save(t, s.src, "appendix", "ordinary\n")
+			result := s.json(t, "sync", "--apply", next)
+			result.expect(t, false, "recover")
+			if len(result.Recovery) != 1 || result.Recovery[0].Path != path {
+				t.Fatalf("missing overlapping record: %+v", result)
+			}
+			s.json(t, "sync", "--dry-run", next).expect(t, false, "recover")
+			s.json(t, "sync", "--apply", "appendix").expect(t, true, "", "appendix")
+			wantMissing(t, s.home, "app")
+		})
+	}
+	for _, tc := range []struct{ name, contents string }{
+		{"UTF8", "theme=manual\n"},
+		{"UTF16", "t\x00h\x00e\x00m\x00e\x00=\x00x\x00\n\x00"},
+		{"BOM", "\xff\xfet\x00h\x00e\x00m\x00e\x00=\x00x\x00\n\x00"},
+	} {
+		t.Run("manual encoding "+tc.name, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			save(t, s.src, "config.ini", "original\n")
+			s.probe(t, "fail-state").json(t, "sync", "--apply").expect(t, true, "chezmoi state")
+			save(t, s.src, "config.ini", tc.contents)
+			save(t, s.home, "config.ini", tc.contents)
+			// A new unrecorded result must never be accepted as a repair.
+			s.json(t, "recover", "--apply", "config.ini").expect(t, false, "review")
+			s.tool(t, "chezmoi", "apply", "--force")
+			probe := s.probe(t, "fail-state")
+			probe.json(t, "recover", "config.ini").expect(t, true, "")
+			probe.json(t, "recover", "--apply", "config.ini").expect(t, true, "")
+			checkFile(t, s.src, "config.ini", tc.contents)
+			checkFile(t, s.home, "config.ini", tc.contents)
+			s.json(t, "status").plan(t)
+		})
+	}
 	t.Run("parent baseline failure", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "new/private_item", "checked\n")
