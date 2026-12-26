@@ -38,7 +38,7 @@ Omitting paths selects all pending changes.
 - When recording a home edit, sync applies chezmoi's effective umask without widening existing source permissions. On Linux, handle files with special permissions, user extended attributes or a different replacement owner or group manually.
 - Review a blank home edit before capturing it. An ordinary source containing only whitespace tells chezmoi to remove the destination. Use the `empty_` attribute on the source if you intend to keep the file.
 - In a sync report, `checked` indicates preflight success. `applied` lists verified writes. `unverified` lists writes needing inspection, including templates invalidated by later writes. `failed` identifies an attempted file that was not installed. `skipped` lists later paths that were never attempted.
-- After writing, a full sync checks for additional changes such as a previously clean template with a changed input. It lists these in `remaining` and exits with an error so you can review them. An explicit selection stays within its original scope.
+- After writing, a full sync checks for additional changes such as a previously clean template with a changed input. It lists these in `remaining` and exits with an error so you can review them. An explicit selection stays within its original scope. If the final status check fails, the report moves writes to `unverified` and retains any other pending changes already observed. Inspect the paths again after resolving the error.
 
 ## Recover an interrupted write
 

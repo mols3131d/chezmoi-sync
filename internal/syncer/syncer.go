@@ -136,6 +136,8 @@ func (c Client) Run(req Request) (Report, error) {
 // Never expand an explicit selection or write a second plan.
 func (c Client) refresh(cfg config, selected map[string]bool, result *Report) error {
 	if err := cfg.checkRoots(); err != nil {
+		result.Unverified = append(result.Unverified, result.Applied...)
+		result.Applied = nil
 		return err
 	}
 	var gitErr error
@@ -148,12 +150,16 @@ func (c Client) refresh(cfg config, selected map[string]bool, result *Report) er
 	// Reuse the same path groups as the plan. A template can depend on
 	// other arguments even when each path verifies by itself.
 	_, pending, err := c.selectedStatus(cfg, selected)
+	var verifyErr error
 	if err != nil {
-		return errors.Join(gitErr, fmt.Errorf("refresh after sync: %w", err))
+		// A partial status cannot confirm a clean result. Keep any known
+		// pending paths without claiming that other writes are verified.
+		verifyErr = fmt.Errorf("refresh after sync: %w", err)
+		result.Unverified = append(result.Unverified, result.Applied...)
+		result.Applied = nil
 	}
 	// A written path still pending under the original request belongs in unverified.
 	verified := result.Applied[:0]
-	var verifyErr error
 	for _, path := range result.Applied {
 		if _, changed := pending[path]; changed {
 			result.Unverified = append(result.Unverified, path)

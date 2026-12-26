@@ -9,9 +9,50 @@ import (
 	"strings"
 )
 
+// Keep the identity and permissions seen by the plan. Populate missing
+// entries only with directories created by this batch.
+type parentSnapshot map[string]os.FileInfo
+
+func snapshotParents(root *os.Root, target string, missing map[string]os.FileMode) (parentSnapshot, error) {
+	rel, err := filepath.Rel(root.Name(), target)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, errChanged
+	}
+	parents := make(parentSnapshot)
+	for dir := filepath.Dir(rel); dir != "."; dir = filepath.Dir(dir) {
+		path := filepath.Join(root.Name(), dir)
+		if _, planned := missing[path]; planned {
+			continue
+		}
+		// Windows path-based Lstat can defer reading the file ID until
+		// SameFile runs. Use the root handle to capture it now.
+		info, err := root.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			return nil, errChanged
+		}
+		parents[path] = info
+	}
+	return parents, nil
+}
+
+func (p parentSnapshot) matches(path string, info os.FileInfo) bool {
+	before := p[path]
+	return before != nil && os.SameFile(before, info) && before.Mode() == info.Mode() && sameOwner(before, info)
+}
+
+func (p parentSnapshot) check() error {
+	for path := range p {
+		info, err := os.Lstat(path)
+		if err != nil || !p.matches(path, info) {
+			return fmt.Errorf("parent %q: %w", path, errChanged)
+		}
+	}
+	return nil
+}
+
 // Resolve each directory through an open handle to its parent. A path
 // checked before rendering may now contain a link to a different tree.
-func openParent(base *os.Root, parent string) (*os.Root, error) {
+func openParent(base *os.Root, parent string, expected parentSnapshot) (*os.Root, error) {
 	rel, err := filepath.Rel(base.Name(), parent)
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil, errors.New("parent outside sync root")
@@ -20,7 +61,9 @@ func openParent(base *os.Root, parent string) (*os.Root, error) {
 	if err != nil || rel == "." {
 		return dir, err
 	}
+	path := base.Name()
 	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
+		path = filepath.Join(path, part)
 		before, err := dir.Lstat(part)
 		if err != nil || !before.IsDir() {
 			dir.Close()
@@ -32,7 +75,7 @@ func openParent(base *os.Root, parent string) (*os.Root, error) {
 			return nil, err
 		}
 		after, err := child.Stat(".")
-		if err != nil || !os.SameFile(before, after) {
+		if err != nil || !os.SameFile(before, after) || (expected != nil && !expected.matches(path, after)) {
 			child.Close()
 			return nil, errChanged
 		}
@@ -44,11 +87,11 @@ func openParent(base *os.Root, parent string) (*os.Root, error) {
 // publishStaged installs only the checked bytes. Rename alone would silently
 // overwrite an editor's save between the last check and the replacement.
 // The caller supplies the unique staging directory name recorded for recovery.
-func publishStaged(base *os.Root, path string, data []byte, mode os.FileMode,
+func publishStaged(base *os.Root, parents parentSnapshot, path string, data []byte, mode os.FileMode,
 	previous string, previousMode os.FileMode, stage string,
 ) (written bool, err error) {
 	parent, name := filepath.Split(path)
-	dir, err := openParent(base, parent)
+	dir, err := openParent(base, parent, parents)
 	if err != nil {
 		return false, err
 	}
@@ -86,6 +129,9 @@ func publishStaged(base *os.Root, path string, data []byte, mode os.FileMode,
 		return false, err
 	}
 	if previous == "" {
+		if err := parents.check(); err != nil {
+			return false, err
+		}
 		if err := dir.Link(next, name); err != nil {
 			return false, fmt.Errorf("create without overwriting: %w", err)
 		}
@@ -145,6 +191,9 @@ func publishStaged(base *os.Root, path string, data []byte, mode os.FileMode,
 	}
 	if digest(prior) != previous {
 		return false, errChanged
+	}
+	if err := parents.check(); err != nil {
+		return false, err
 	}
 	if err := old.install(next); err != nil {
 		return false, err

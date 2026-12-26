@@ -20,7 +20,7 @@ func testRoot(t *testing.T, path string) *os.Root {
 }
 
 func publish(base *os.Root, path string, data []byte, mode os.FileMode, previous string, previousMode os.FileMode) (bool, error) {
-	return publishStaged(base, path, data, mode, previous, previousMode, ".chezmoi-sync-"+rand.Text())
+	return publishStaged(base, nil, path, data, mode, previous, previousMode, ".chezmoi-sync-"+rand.Text())
 }
 
 func TestPublish(t *testing.T) {
@@ -48,7 +48,7 @@ func TestPublish(t *testing.T) {
 				mode = info.Mode().Perm()
 			}
 			written, err := publish(testRoot(t, dir), path, []byte("checked"), 0o600, tc.previous, mode)
-			if tc.name == "replace" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+			if tc.name == "replace" && !supportsReplacement {
 				if written || !errors.Is(err, errors.ErrUnsupported) {
 					t.Fatalf("expected unsupported replacement, got written=%t, err=%v", written, err)
 				}
@@ -79,7 +79,7 @@ func TestPublishPreservesExistingStage(t *testing.T) {
 	old := filepath.Join(dir, stage, "original")
 	put(t, path, "before")
 	put(t, old, "retained")
-	written, err := publishStaged(testRoot(t, dir), path, []byte("synced"), 0o600,
+	written, err := publishStaged(testRoot(t, dir), nil, path, []byte("synced"), 0o600,
 		digest([]byte("before")), 0o600, stage)
 	if written || !errors.Is(err, os.ErrExist) {
 		t.Fatalf("expected stage collision, got written=%t, err=%v", written, err)

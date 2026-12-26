@@ -2,13 +2,17 @@ package syncer
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
+
+const supportsReplacement = runtime.GOOS == "linux" || runtime.GOOS == "windows"
 
 type fixture struct {
 	Client
@@ -118,6 +122,18 @@ func TestBidirectionalSync(t *testing.T) {
 	}
 
 	result, err := f.Run(Request{Command: "sync", Apply: true})
+	if !supportsReplacement {
+		if !errors.Is(err, errors.ErrUnsupported) ||
+			!slices.Equal(result.Applied, []string{".config/sub/new"}) ||
+			!slices.Equal(result.Failed, []string{".local file"}) {
+			t.Fatalf("expected creation followed by replacement refusal, got %+v, %v", result, err)
+		}
+		expect(t, filepath.Join(f.dest, ".config/sub/new"), "new\n")
+		expect(t, filepath.Join(f.src, "dot_local file"), "original\n")
+		expect(t, filepath.Join(f.dest, ".local file"), "local edit\n")
+		expect(t, filepath.Join(f.dest, "remote"), "original\n")
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,10 +178,17 @@ func TestReviewAndSelection(t *testing.T) {
 		}
 	}
 	expect(t, filepath.Join(f.dest, "safe"), "original\n")
-	if _, err := f.Run(Request{Command: "sync", Paths: []string{"safe"}, Apply: true}); err != nil {
+	_, err = f.Run(Request{Command: "sync", Paths: []string{"safe"}, Apply: true})
+	if !supportsReplacement {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("expected replacement refusal, got %v", err)
+		}
+		expect(t, filepath.Join(f.dest, "safe"), "original\n")
+	} else if err != nil {
 		t.Fatal(err)
+	} else {
+		expect(t, filepath.Join(f.dest, "safe"), "selected")
 	}
-	expect(t, filepath.Join(f.dest, "safe"), "selected")
 	expect(t, filepath.Join(f.dest, "unknown"), "pre-existing")
 	expect(t, filepath.Join(f.dest, "both"), "from home")
 	expect(t, filepath.Join(f.src, "both"), "from source")
@@ -361,6 +384,14 @@ func TestNextEditUsesLastPublishedVersion(t *testing.T) {
 	} {
 		put(t, filepath.Join(step.from, "sample"), step.text)
 		result, err := f.Run(Request{Command: "sync", Apply: true})
+		if !supportsReplacement {
+			if !errors.Is(err, errors.ErrUnsupported) || len(result.Applied) != 0 {
+				t.Fatalf("expected replacement refusal, got %+v, %v", result, err)
+			}
+			expect(t, filepath.Join(step.to, "sample"), "original\n")
+			expect(t, filepath.Join(step.from, "sample"), step.text)
+			return
+		}
 		if err != nil || len(result.Changes) != 1 || result.Changes[0].Action != step.action ||
 			!slices.Equal(result.Applied, []string{"sample"}) || len(result.Unverified) != 0 {
 			t.Fatalf("expected a verified %s, got %+v, %v", step.action, result, err)

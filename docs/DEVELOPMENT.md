@@ -32,7 +32,7 @@ Use the lowest level that can observe the failure. Keep a separate end-to-end ch
 | Integration | Go client with real external tools and an explicit temporary configuration | [Bidirectional sync, scan failures, stale plans, Git conflicts](../internal/syncer/integration_test.go) |
 | End-to-end | Built executable with an isolated home and default config discovery | [Preview, selection, verified paths, partial failure, pull and selective apply](../e2e_test.go) |
 
-The [CLI sandbox](../sandbox_test.go) uses synthetic homes and local Git branches. The [probe](../probe_test.go) can record calls, fail verification or save a file during the real `re-add --dry-run` preflight. Coverage profiles exclude the separately built CLI. External download tests use a loopback server. Unix permissions and shell tests are platform-specific. Symlink checks require permission to create links.
+The [CLI sandbox](../sandbox_test.go) uses synthetic homes and local Git branches. The [probe](../probe_test.go) can record calls, fail verification or save a file during the real `re-add --dry-run` preflight. Coverage profiles exclude the separately built CLI. External download tests use a loopback server. Unix permissions and shell tests are platform-specific. Symlink checks require permission to create links. On systems without replacement support, tests check that existing files stay intact and new files can be created. Scenarios that require a successful replacement run on Linux and Windows.
 
 ### Regression tests
 
@@ -52,7 +52,7 @@ For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchange
 
 The CLI checks a file with Betterleaks and revalidates its content digest and source mapping before writing. The CLI uses chezmoi for rendering, conflict checks and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
 
-The plan records the modes of missing parent directories. After chezmoi checks for deletion conflicts, the CLI creates each missing directory exclusively through its parent handle and records its directory baseline. If another program creates the name first, the CLI stops and leaves that entry and its permissions alone. Files in one batch can share a directory created by that batch while its identity and mode still match.
+The plan records the identity and mode of existing parent directories and the intended modes of missing parents. After chezmoi checks for deletion conflicts, the CLI creates each missing directory exclusively through its parent handle and records its directory baseline. If another program creates the name first, the CLI stops and leaves that entry and its permissions alone. Files in one batch can share a directory created by that batch while its identity and mode still match. The CLI checks the opened directories against these records before staging and checks the path again before publishing.
 
 [Configuration checks](../internal/syncer/config_targets.go) protect the active chezmoi configuration and its symlink target in both directions. Deploying a new config file in an XDG search directory can also change the next command. A file occupying the name of a search directory or its ancestor can prevent discovery altogether. The checks compare the directories themselves, including aliases, so a sample config outside the search path can still be synced.
 

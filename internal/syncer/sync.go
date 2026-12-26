@@ -90,15 +90,10 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 		if i != len(result.Changes)-1 {
 			verifyErr = c.verifyWrite(item, record.SourceMode)
 		}
+		verifyErr = errors.Join(verifyErr, item.parents.check())
 		for _, parent := range record.Parents {
 			path := filepath.Join(cfg.DestDir, parent)
-			before := cfg.created[path]
-			now, err := cfg.home.Lstat(filepath.FromSlash(parent))
-			if err != nil || before == nil || !os.SameFile(before, now) || before.Mode() != now.Mode() {
-				verifyErr = errors.Join(verifyErr, fmt.Errorf("parent %q: %w", parent, errChanged))
-				continue
-			}
-			verifyErr = errors.Join(verifyErr, c.checkBaseline(path, directoryState(now)))
+			verifyErr = errors.Join(verifyErr, c.checkBaseline(path, directoryState(cfg.created[path])))
 		}
 		if verifyErr != nil {
 			result.Unverified = append(result.Unverified, path)
@@ -245,7 +240,7 @@ func (c Client) createParent(cfg config, item Change, parent string) error {
 	if err := cfg.checkRoots(); err != nil {
 		return err
 	}
-	dir, err := openParent(cfg.home, filepath.Dir(parent))
+	dir, err := openParent(cfg.home, filepath.Dir(parent), item.parents)
 	if err != nil {
 		return err
 	}
@@ -284,12 +279,12 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 	if item.Action == deploy {
 		// Reuse only parents created by an earlier step in this batch.
 		for _, parent := range slices.Sorted(maps.Keys(item.missing)) {
-			if cfg.created[parent] != nil {
-				continue
+			if cfg.created[parent] == nil {
+				if err := c.createParent(cfg, item, parent); err != nil {
+					return err
+				}
 			}
-			if err := c.createParent(cfg, item, parent); err != nil {
-				return err
-			}
+			item.parents[parent] = cfg.created[parent]
 		}
 	}
 	data, err := c.candidate(cfg, item)
@@ -319,7 +314,7 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 	if err := cfg.checkRoots(); err != nil {
 		return err
 	}
-	written, err := publishStaged(root, path, data, mode, previous, previousMode, filepath.Base(r.Stage))
+	written, err := publishStaged(root, item.parents, path, data, mode, previous, previousMode, filepath.Base(r.Stage))
 	if written {
 		if err == nil {
 			err = cfg.checkRoots()

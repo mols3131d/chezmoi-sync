@@ -17,6 +17,15 @@ import (
 
 const marker = "TEST_BLOCK_12345"
 
+const supportsReplacement = runtime.GOOS == "linux" || runtime.GOOS == "windows"
+
+func requireReplacement(t *testing.T) {
+	t.Helper()
+	if !supportsReplacement {
+		t.Skip("scenario requires replacing an existing file")
+	}
+}
+
 func executable(name string) string {
 	if runtime.GOOS == "windows" {
 		return name + ".exe"

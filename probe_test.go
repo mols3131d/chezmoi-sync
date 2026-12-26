@@ -90,6 +90,24 @@ func intercept(real string, args []string) int {
 	if set && mode == "fail-state" {
 		return 23
 	}
+	if strings.HasPrefix(mode, "change-parent-") && command == "source-path" &&
+		slices.Contains(args, "--") && filepath.Base(args[len(args)-1]) == "b" {
+		parent := filepath.Dir(args[len(args)-1])
+		if mode != "change-parent-chmod" {
+			if err := os.Rename(parent, parent+".saved"); err != nil {
+				panic(err)
+			}
+			if err := os.Mkdir(parent, 0o700); err != nil {
+				panic(err)
+			}
+		}
+		if mode != "change-parent-same" {
+			if err := os.Chmod(parent, 0o755); err != nil {
+				panic(err)
+			}
+		}
+		record("parent changed")
+	}
 	if set && mode == "pause-state" {
 		if err := os.WriteFile(log+".ready", nil, 0o600); err != nil || !waitForFile(log+".release") {
 			return 24

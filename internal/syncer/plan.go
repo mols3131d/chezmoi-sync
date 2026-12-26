@@ -58,6 +58,7 @@ type Change struct {
 	file                       managedFile
 	base                       *entry
 	missing                    map[string]os.FileMode
+	parents                    parentSnapshot
 	home, target               string
 	mode, homeMode, sourceMode os.FileMode
 }
@@ -234,6 +235,16 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 	if item.Action != review && home != "" {
 		if err := checkReplacementMetadata(item.writeTarget()); err != nil {
 			item.Action, item.Reason = review, err.Error()
+		}
+	}
+	if item.Action != review {
+		root := cfg.home
+		if item.Action == capture {
+			root = cfg.checkout
+		}
+		item.parents, err = snapshotParents(root, item.writeTarget(), item.missing)
+		if err != nil {
+			item.Action, item.Reason = review, "unsafe or inaccessible write parent"
 		}
 	}
 	return nil

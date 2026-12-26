@@ -58,6 +58,21 @@ func TestSyncPolicies(t *testing.T) {
 		s.json(t, "status").plan(t, "review z")
 		s.json(t, "status", "z").plan(t)
 	})
+	t.Run("error after grouped status", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "aa.tmpl", `{{ if stat (joinPath .chezmoi.homeDir "b") }}new{{ else }}old{{ end }}`)
+		s.tool(t, "chezmoi", "apply")
+		save(t, s.src, "a.tmpl", `{{ if and (stat (joinPath .chezmoi.homeDir "b")) (eq .chezmoi.command "status") (hasSuffix "b" (last .chezmoi.args)) }}changed{{ else }}old{{ end }}`)
+		save(t, s.src, "b.tmpl", `{{ if and (stat (joinPath .chezmoi.homeDir "b")) (eq .chezmoi.command "status") (eq (last .chezmoi.args) "--") }}{{ .missing }}{{ else }}valid{{ end }}`)
+		result := s.json(t, "sync", "--apply")
+		result.expect(t, true, "refresh after sync")
+		if !slices.Equal(result.Unverified, []string{"a", "b"}) || !slices.Equal(result.Remaining, []string{"aa"}) {
+			t.Fatalf("published an incomplete verification: %+v", result)
+		}
+		checkFile(t, s.home, "a", "old")
+		checkFile(t, s.home, "b", "valid")
+		s.json(t, "status", "a", "b").plan(t, "review a")
+	})
 	t.Run("selected batch invalidates a written template", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "a.tmpl", `{{ if and (stat (joinPath .chezmoi.homeDir "b")) (eq .chezmoi.command "status") (hasSuffix "b" (last .chezmoi.args)) }}new{{ else }}old{{ end }}`)
@@ -449,6 +464,7 @@ path = '`+rule+`'
 	}
 	for _, dependency := range []string{"source", "home", "independent"} {
 		t.Run("F09 "+dependency, func(t *testing.T) {
+			requireReplacement(t)
 			s := newSandbox(t, bin)
 			s.baseline(t, "a.tmpl", "z")
 			if dependency == "source" {

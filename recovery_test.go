@@ -13,7 +13,11 @@ import (
 // The inherited lock must exclude the next writer until the child exits.
 func TestInterruptedWriter(t *testing.T) {
 	s := newSandbox(t, buildCLI(t))
-	s.baseline(t, "a", "b")
+	if supportsReplacement {
+		s.baseline(t, "a", "b")
+	} else {
+		s.baseline(t, "b")
+	}
 	save(t, s.src, "a", "new\n")
 	save(t, s.src, "b", "later\n")
 	probe := s.probe(t, "pause-state")
@@ -87,6 +91,7 @@ func TestRecovery(t *testing.T) {
 		wantMissing(t, s.home, "new")
 	})
 	t.Run("journal becomes read only", func(t *testing.T) {
+		requireReplacement(t)
 		requireUnix(t)
 		if os.Geteuid() == 0 {
 			t.Skip("requires ordinary directory permissions")
@@ -144,6 +149,7 @@ func TestRecovery(t *testing.T) {
 		wantMissing(t, s.src, "src")
 	})
 	t.Run("masked capture", func(t *testing.T) {
+		requireReplacement(t)
 		s := newSandbox(t, bin)
 		save(t, s.home, ".config/chezmoi/chezmoi.toml", "umask = 18\n")
 		s.baseline(t, "example")
@@ -156,7 +162,9 @@ func TestRecovery(t *testing.T) {
 	})
 	t.Run("ignored directory", func(t *testing.T) {
 		s := newSandbox(t, bin)
-		s.baseline(t, "a")
+		if supportsReplacement {
+			s.baseline(t, "a")
+		}
 		save(t, s.src, "a", "edited\n")
 		s.probe(t, "fail-state").json(t, "sync", "--apply").expect(t, true, "chezmoi state")
 		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nignored/\n")
@@ -167,7 +175,9 @@ func TestRecovery(t *testing.T) {
 	})
 	t.Run("ignored external backup", func(t *testing.T) {
 		s := newSandbox(t, bin)
-		s.baseline(t, "a")
+		if supportsReplacement {
+			s.baseline(t, "a")
+		}
 		save(t, s.src, "a", "edited\n")
 		s.probe(t, "fail-state").json(t, "sync", "--apply").expect(t, true, "chezmoi state")
 		save(t, s.src, ".chezmoiexternal.toml.bak", "invalid toml")
@@ -179,6 +189,7 @@ func TestRecovery(t *testing.T) {
 		s.json(t, "status", "a").plan(t)
 	})
 	t.Run("earlier baseline invalidated", func(t *testing.T) {
+		requireReplacement(t)
 		s := newSandbox(t, bin)
 		s.baseline(t, "a", "b")
 		old := s.tool(t, "chezmoi", "state", "get", "--bucket=entryState", "--key="+filepath.ToSlash(filepath.Join(s.home, "a")))
@@ -198,6 +209,7 @@ func TestRecovery(t *testing.T) {
 		checkFile(t, s.home, "b", "later\n")
 	})
 	t.Run("manually completed removal", func(t *testing.T) {
+		requireReplacement(t)
 		s := newSandbox(t, bin)
 		s.baseline(t, "example")
 		save(t, s.src, "example", "second\n")
@@ -224,6 +236,7 @@ func TestRecovery(t *testing.T) {
 		wantMissing(t, s.src, "example")
 	})
 	t.Run("changed source mode during recovery", func(t *testing.T) {
+		requireReplacement(t)
 		requireUnix(t)
 		s := newSandbox(t, bin)
 		s.baseline(t, "private_example")
@@ -248,6 +261,7 @@ func TestRecovery(t *testing.T) {
 		s.json(t, "status").plan(t)
 	})
 	t.Run("changed baseline during recovery", func(t *testing.T) {
+		requireReplacement(t)
 		s := newSandbox(t, bin)
 		s.baseline(t, "example")
 		old := s.tool(t, "chezmoi", "state", "get", "--bucket=entryState", "--key="+filepath.ToSlash(filepath.Join(s.home, "example")))
@@ -267,6 +281,7 @@ func TestRecovery(t *testing.T) {
 	for _, direction := range []string{"apply", "re-add"} {
 		for _, edit := range []string{"home", "source"} {
 			t.Run("reverted "+direction+" "+edit, func(t *testing.T) {
+				requireReplacement(t)
 				s := newSandbox(t, bin)
 				s.baseline(t, "example", "other")
 				from := s.src
@@ -312,6 +327,7 @@ func TestRecovery(t *testing.T) {
 	}
 	for _, mode := range []string{"fail-state", "lost-reply"} {
 		t.Run(mode, func(t *testing.T) {
+			requireReplacement(t)
 			s := newSandbox(t, bin)
 			s.baseline(t, "a", "b")
 			save(t, s.src, "a", "second\n")
@@ -344,6 +360,7 @@ func TestRecovery(t *testing.T) {
 		})
 	}
 	t.Run("dependent template outside initial plan", func(t *testing.T) {
+		requireReplacement(t)
 		s := newSandbox(t, bin)
 		save(t, s.src, "a", "before\n")
 		save(t, s.src, "z.tmpl", `include: {{ include "a" }}`)
@@ -358,6 +375,7 @@ func TestRecovery(t *testing.T) {
 		s.json(t, "status").plan(t, "apply z")
 	})
 	t.Run("candidate changed after earlier write", func(t *testing.T) {
+		requireReplacement(t)
 		s := newSandbox(t, bin)
 		save(t, s.src, "z.tmpl", `include: {{ include "a" }}`)
 		s.baseline(t, "a", "b.tmpl", "c")

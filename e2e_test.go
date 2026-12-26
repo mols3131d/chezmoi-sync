@@ -65,6 +65,11 @@ func TestE2E(t *testing.T) {
 		}
 
 		applied := s.json(t, "sync", "--apply")
+		if !supportsReplacement {
+			applied.expect(t, true, "unsupported operation")
+			checkUnchanged()
+			return
+		}
 		applied.expect(t, true, "", "pending", ".local file")
 		applied.plan(t, want...)
 		checkFile(t, s.home, "pending", "after\n")
@@ -116,6 +121,11 @@ func TestE2E(t *testing.T) {
 				}
 			}
 		}
+		if !supportsReplacement {
+			s.json(t, "sync", "--apply", "pending").expect(t, true, "unsupported operation")
+			checkFile(t, s.home, "pending", "before\n")
+			return
+		}
 		s.json(t, "sync", "--apply", "pending").expect(t, true, "", "pending")
 		checkFile(t, s.home, "pending", "after\n")
 		checkFile(t, s.home, "other", "before\n")
@@ -165,6 +175,7 @@ func TestE2E(t *testing.T) {
 			s := newSandbox(t, bin)
 			from, to := s.src, s.home
 			if side == "home" {
+				requireReplacement(t)
 				s.baseline(t, "a", "b")
 				from, to = s.home, s.src
 			}
@@ -244,8 +255,13 @@ func TestE2E(t *testing.T) {
 		checkFile(t, s.home, "safe", "before\n")
 		s.json(t, "sync", "--apply").expect(t, false, "review required")
 		checkFile(t, s.home, "safe", "before\n")
-		s.json(t, "sync", "--apply", "safe").expect(t, true, "", "safe")
-		checkFile(t, s.home, "safe", "incoming\n")
+		if supportsReplacement {
+			s.json(t, "sync", "--apply", "safe").expect(t, true, "", "safe")
+			checkFile(t, s.home, "safe", "incoming\n")
+		} else {
+			s.json(t, "sync", "--apply", "safe").expect(t, true, "unsupported operation")
+			checkFile(t, s.home, "safe", "before\n")
+		}
 		checkFile(t, s.home, "both", "edited\n")
 		checkFile(t, s.src, "both", "incoming\n")
 	})

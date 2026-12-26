@@ -97,7 +97,7 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 		// Bound command lines for large selections on Windows.
 		if len(targets) > 0 && size+len(file.Absolute) > 24000 {
 			if err := c.readStatus(targets, statuses); err != nil {
-				return nil, nil, err
+				return files, statuses, err
 			}
 			targets, size = targets[:0], 0
 		}
@@ -106,13 +106,14 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 	}
 	if len(targets) > 0 {
 		if err := c.readStatus(targets, statuses); err != nil {
-			return nil, nil, err
+			return files, statuses, err
 		}
 	}
 	if fullStatus {
 		all := make(map[string]string)
 		if err := c.readStatus(nil, all); err != nil {
-			return nil, nil, err
+			// A refresh can still report changes from completed groups.
+			return files, statuses, err
 		}
 		// Any disagreement prevents automatic writes, even when a
 		// template varies with the arguments of the same command.

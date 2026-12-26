@@ -144,8 +144,13 @@ func TestSyncContracts(t *testing.T) {
 		checkFile(t, s.src, "z", "before\n")
 		checkFile(t, s.home, "z", "edited\n")
 		wantMissing(t, s.home, ".config/chezmoi/chezmoi.toml")
-		s.json(t, "sync", "--apply", "z").expect(t, true, "", "z")
-		checkFile(t, s.src, "z", "edited\n")
+		if supportsReplacement {
+			s.json(t, "sync", "--apply", "z").expect(t, true, "", "z")
+			checkFile(t, s.src, "z", "edited\n")
+		} else {
+			s.json(t, "sync", "--apply", "z").expect(t, true, "unsupported operation")
+			checkFile(t, s.src, "z", "before\n")
+		}
 		if s.git(t, "rev-parse", "HEAD") != head || s.git(t, "ls-files", "--stage") != index {
 			t.Fatal("ordinary capture changed HEAD or staged files")
 		}
@@ -257,6 +262,41 @@ func TestSyncContracts(t *testing.T) {
 		}
 		wantMissing(t, s.home, "new/data")
 	})
+	for _, kind := range []string{"shared", "existing"} {
+		for _, change := range []string{"swap", "same", "chmod"} {
+			t.Run("F06 changed parent "+kind+" "+change, func(t *testing.T) {
+				if change == "chmod" {
+					requireUnix(t)
+				}
+				s := newSandbox(t, bin)
+				if kind == "shared" {
+					save(t, s.src, "private_vault/a", "first")
+				} else if err := os.Mkdir(filepath.Join(s.home, "vault"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				save(t, s.src, "private_vault/b", "second")
+				probe := s.probe(t, "change-parent-"+change)
+				result := probe.json(t, "sync", "--apply")
+				if !strings.Contains(probe.calls(t), "parent changed") {
+					t.Fatal("test did not change the parent")
+				}
+				wantMissing(t, s.home, "vault/b")
+				if result.Error == "" || !slices.Equal(result.Failed, []string{"vault/b"}) || len(result.Applied) != 0 {
+					t.Fatalf("did not reject a changed parent: %+v", result)
+				}
+				if kind == "shared" {
+					parent := "vault.saved"
+					if change == "chmod" {
+						parent = "vault"
+					}
+					checkFile(t, s.home, parent+"/a", "first")
+					if !slices.Equal(result.Unverified, []string{"vault/a"}) {
+						t.Fatalf("missing unverified first file: %+v", result)
+					}
+				}
+			})
+		}
+	}
 	t.Run("F06 shared parent", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "new/a", "first")
@@ -406,6 +446,9 @@ func TestEmptyCapture(t *testing.T) {
 					r.expect(t, false, "review required")
 					r.plan(t, "apply a", "review example")
 					checkFile(t, s.home, "a", "before\n")
+					checkFile(t, s.src, source, "before\n")
+				} else if !supportsReplacement {
+					r.expect(t, true, "unsupported operation")
 					checkFile(t, s.src, source, "before\n")
 				} else {
 					r.expect(t, true, "", "a", "example")
