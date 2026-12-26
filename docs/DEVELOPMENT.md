@@ -66,7 +66,7 @@ For a home edit, the new source mode is the old source mode restricted by chezmo
 
 For replacements, [Linux](../internal/syncer/writer_linux.go) takes a read lease and checks for break requests. It refuses 9p mounts and files for which a lease cannot be acquired. [Windows](../internal/syncer/writer_windows.go) opens the original without write sharing and allows renaming it. Both reject an existing ordinary writer before moving the original. Other operating systems currently refuse replacements. Use local storage and avoid concurrent editors. Remote clients, writable memory mappings and changes after the last check are outside this guarantee.
 
-After each file write, [sync](../internal/syncer/sync.go) records the file type, mode and digest using `chezmoi state set` in the same `entryState` bucket used by the planner. When upgrading chezmoi, check this format and exercise a second sync in both directions. Verify each write and repeat verification of earlier paths after later writes, including after partial failure.
+After each file write, [sync](../internal/syncer/sync.go) records the file type, mode and digest using `chezmoi state set` in the same `entryState` bucket used by the planner. When upgrading chezmoi, check this format and exercise a second sync in both directions. Verify each write and repeat verification of earlier paths after later writes, including after partial failure. Templates can branch on the command name. Verification compares the installed file with the output of `cat` and `dump` and checks template status even when `verify` succeeds.
 
 ### Interruption and recovery
 
@@ -74,7 +74,7 @@ The [journal](../internal/syncer/journal.go) lives under `.chezmoi-sync` in the 
 
 A writing command holds an exclusive lock from before planning. Child commands that can write inherit the lock so killing the parent does not free it while a state write is still in flight. Other programs, including independent chezmoi invocations, do not participate in this lock.
 
-Before each file, a flushed record replaces the preceding step of the batch. It identifies both roots, the path and direction, the staging location, earlier and later paths, the previous baseline, checked digest and modes. If a later check detects an unreliable baseline on an earlier file, that file gets its own recovery record. Records contain no file contents. Retained originals and staged files may contain private data. Keep them out of version control.
+Each file has its own recovery record, flushed before writing and retained through final verification. It identifies both roots, the path and direction, the staging location, earlier and later paths, the previous baseline, checked digest and modes. If the baseline becomes unreliable, the record already exists even if storage has run out. An interruption can leave several records. Review each path separately. Records contain no file contents. Retained originals and staged files may contain private data. Keep them out of version control.
 
 An interrupted step remains visible even when the source has disappeared from the managed list or the live files now agree. [Recovery](../internal/syncer/recover.go) compares the live files, source mapping, permissions and stored baseline. With explicit confirmation it can record a missing baseline for the checked result. It accepts a manual resolution when the files agree with the current recorded state. It never deletes a staging directory or guesses whether a missing file was intentionally removed.
 

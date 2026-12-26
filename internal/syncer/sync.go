@@ -73,6 +73,7 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 		}
 		result.Applied = append(result.Applied, item.Path)
 		completed = append(completed, j.current)
+		j.current = nil
 	}
 
 	// A later write can change the rendering of an earlier template. Never
@@ -80,35 +81,26 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 	verified := result.Applied[:0]
 	for i, path := range result.Applied {
 		item := result.Changes[i]
+		record := completed[i]
+		var verifyErr error
 		if i != len(result.Changes)-1 {
-			if err := c.verifyWrite(item, completed[i].SourceMode); err != nil {
-				result.Unverified = append(result.Unverified, path)
-				writeErr = errors.Join(writeErr, fmt.Errorf("%q: final verification failed: %w", path, err))
-				// A changed template with a valid baseline can be planned
-				// again. A lost baseline could silently reverse direction.
-				// Protect that path independently of the last batch step.
-				if errors.Is(err, errBaseline) || errors.Is(err, errChanged) {
-					extra := journal{dir: j.dir}
-					if err := extra.save(completed[i]); err != nil {
-						writeErr = errors.Join(writeErr, fmt.Errorf("%q: saving recovery record: %w", path, err))
-					}
-					result.Recovery = append(result.Recovery, completed[i].Recovery)
-				}
-				continue
-			}
+			verifyErr = c.verifyWrite(item, record.SourceMode)
 		}
-		verified = append(verified, path)
+		if verifyErr != nil {
+			result.Unverified = append(result.Unverified, path)
+			writeErr = errors.Join(writeErr, fmt.Errorf("%q: final verification failed: %w", path, verifyErr))
+		} else {
+			verified = append(verified, path)
+		}
+		// A changed template with a valid baseline can be planned again.
+		// A lost baseline could silently reverse direction on a retry.
+		uncertain := errors.Is(verifyErr, errBaseline) || errors.Is(verifyErr, errChanged)
+		if err := j.finish(record, uncertain, result); err != nil {
+			writeErr = errors.Join(writeErr, fmt.Errorf("%q: clear recovery record: %w", path, err))
+		}
 	}
 	result.Applied = verified
-	if j.current != nil {
-		if !keep {
-			writeErr = errors.Join(writeErr, j.clear())
-		}
-		if j.current != nil {
-			result.Recovery = append(result.Recovery, j.current.Recovery)
-		}
-	}
-	return writeErr
+	return errors.Join(writeErr, j.finish(j.current, keep, result))
 }
 
 // A new .chezmoiroot can select different source files with identical
@@ -162,13 +154,9 @@ func (c Client) candidate(cfg config, item Change) ([]byte, error) {
 	if digest(target) != item.target {
 		return nil, errChanged
 	}
-	entries, err := c.dumpTarget(item)
+	entries, err := c.matchRendering(item, target)
 	if err != nil {
 		return nil, err
-	}
-	file := entries[item.Path]
-	if file.Type != "file" || file.Perm != item.mode || file.Contents != string(target) {
-		return nil, errors.New("inconsistent rendering or file mode; review required")
 	}
 	if item.Action == capture {
 		// Capture only a plain file, with no transformation on either side.
@@ -184,6 +172,18 @@ func (c Client) candidate(cfg config, item Change) ([]byte, error) {
 		return nil, errors.New("automatic sync requires a text file")
 	}
 	return target, nil
+}
+
+func (c Client) matchRendering(item Change, target []byte) (map[string]targetEntry, error) {
+	entries, err := c.dumpTarget(item)
+	if err != nil {
+		return nil, err
+	}
+	file := entries[item.Path]
+	if file.Type != "file" || file.Perm != item.mode || file.Contents != string(target) {
+		return nil, errors.New("inconsistent rendering or file mode; review required")
+	}
+	return entries, nil
 }
 
 func checkParents(root, path string, entries map[string]targetEntry) error {
@@ -317,6 +317,29 @@ func (c Client) verify(item Change) error {
 	}
 	if !info.Mode().IsRegular() || !sameFileMode(info.Mode().Perm(), item.mode) || hash != item.expected().ContentsSHA256 {
 		return errChanged
+	}
+	// Templates can render differently for verify than for the commands
+	// used to build the plan. Check the same outputs against the live file.
+	if item.Action == deploy {
+		target, err := c.output("cat", "--", item.file.Absolute)
+		if err != nil {
+			return err
+		}
+		if digest(target) != hash {
+			return errors.New("rendering no longer matches the checked file")
+		}
+		if _, err := c.matchRendering(item, target); err != nil {
+			return err
+		}
+		if strings.HasSuffix(item.file.SourceAbsolute, ".tmpl") {
+			pending := make(map[string]string)
+			if err := c.readStatus([]string{item.file.Absolute}, pending); err != nil {
+				return err
+			}
+			if len(pending) != 0 {
+				return errors.New("template still has pending changes")
+			}
+		}
 	}
 	return nil
 }

@@ -6,12 +6,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
 )
 
 func TestCaptureUmask(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Unix replacement requires Linux read leases")
+	}
 	bin := buildCLI(t)
 	for _, tc := range []struct {
 		name     string

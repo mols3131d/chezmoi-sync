@@ -11,6 +11,24 @@ import (
 
 func TestSyncPolicies(t *testing.T) {
 	bin := buildCLI(t)
+	for _, scope := range []string{"full", "selected"} {
+		t.Run("verify renders old "+scope, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			save(t, s.src, "a.tmpl", `{{ if and (ne .chezmoi.command "verify") (stat (joinPath .chezmoi.homeDir "b")) }}new{{ else }}old{{ end }}`)
+			save(t, s.src, "b", "created")
+			args := []string{"sync", "--apply"}
+			if scope == "selected" {
+				args = append(args, "a", "b")
+			}
+			r := s.json(t, args...)
+			r.expect(t, true, "final verification failed", "b")
+			if !slices.Equal(r.Unverified, []string{"a"}) || len(r.Remaining)+len(r.Recovery) != 0 {
+				t.Fatalf("incorrect verification result: %+v", r)
+			}
+			checkFile(t, s.home, "a", "old")
+			s.json(t, "status").plan(t, "apply a")
+		})
+	}
 	t.Run("command dependent ignore", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "a", "first\n")

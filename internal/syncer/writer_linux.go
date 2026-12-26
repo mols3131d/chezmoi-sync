@@ -17,12 +17,16 @@ func checkReplacementOwner(dir *os.Root, next string, original os.FileInfo) erro
 	if err != nil {
 		return err
 	}
-	before := original.Sys().(*syscall.Stat_t)
-	after := staged.Sys().(*syscall.Stat_t)
-	if before.Uid != after.Uid || before.Gid != after.Gid {
+	if !sameOwner(original, staged) {
 		return errors.New("replacement would change file owner or group; review required")
 	}
 	return nil
+}
+
+func sameOwner(a, b os.FileInfo) bool {
+	before := a.Sys().(*syscall.Stat_t)
+	after := b.Sys().(*syscall.Stat_t)
+	return before.Uid == after.Uid && before.Gid == after.Gid
 }
 
 // Replacement creates a new inode. Do not discard metadata that chezmoi's

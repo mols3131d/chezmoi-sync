@@ -76,6 +76,7 @@ type Recovery struct {
 
 type intent struct {
 	Recovery
+	name                   string // assigned locally, never read from JSON
 	Version                int
 	Home, Checkout, Source string
 	Previous               *entry
@@ -86,7 +87,6 @@ type intent struct {
 type journal struct {
 	dir     *os.Root
 	lock    *os.File
-	name    string
 	current *intent
 }
 
@@ -204,14 +204,14 @@ func (j *journal) load(selected map[string]bool, report *Report) error {
 		if len(selected) > 0 && !selected[r.Path] {
 			continue
 		}
-		j.name, j.current = name, &r
+		r.name, j.current = name, &r
 		report.Recovery = append(report.Recovery, r.Recovery)
 	}
 	return nil
 }
 
-// Install the intent before any live change. An interruption while preparing
-// a new record leaves either the preceding step or no live writes to recover.
+// Keep an independent record for each write through final verification.
+// A later failure can make it impossible to save another record.
 func (j *journal) begin(cfg config, item Change, earlier, later []string) error {
 	if err := cfg.checkRoots(); err != nil {
 		return err
@@ -242,9 +242,7 @@ func (j *journal) begin(cfg config, item Change, earlier, later []string) error 
 }
 
 func (j *journal) save(r *intent) error {
-	if j.name == "" {
-		j.name = "run-" + rand.Text() + ".json"
-	}
+	r.name = "run-" + rand.Text() + ".json"
 	tmp := "tmp-" + rand.Text()
 	f, err := j.dir.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -257,19 +255,37 @@ func (j *journal) save(r *intent) error {
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	if err = j.dir.Rename(tmp, j.name); err != nil {
+	if err = j.dir.Rename(tmp, r.name); err != nil {
 		return err
 	}
 	j.current = r
 	return syncDir(j.dir)
 }
 
-func (j *journal) clear() error {
-	if err := j.dir.Remove(j.name); err != nil {
+func (j *journal) clear(r *intent) error {
+	if err := j.dir.Remove(r.name); err != nil {
 		return err
 	}
-	j.current = nil
+	r.name = ""
+	if j.current == r {
+		j.current = nil
+	}
 	return syncDir(j.dir)
+}
+
+// Report records that are still on disk, including failed removals.
+func (j *journal) finish(r *intent, keep bool, result *Report) error {
+	if r == nil {
+		return nil
+	}
+	var err error
+	if !keep {
+		err = j.clear(r)
+	}
+	if r.name != "" {
+		result.Recovery = append(result.Recovery, r.Recovery)
+	}
+	return err
 }
 
 func (r intent) checkStage(cfg config) error {

@@ -184,7 +184,7 @@ func TestPublishPreservesGroup(t *testing.T) {
 }
 
 func TestWriterGuardAfterRead(t *testing.T) {
-	for _, change := range []string{"lease break", "chmod", "xattr", "swapped file"} {
+	for _, change := range []string{"lease break", "chmod", "group", "xattr", "swapped file"} {
 		for _, when := range []string{"before link", "after link"} {
 			t.Run(change+"/"+when, func(t *testing.T) {
 				checkDisplacedFile(t, change, when == "after link")
@@ -212,7 +212,11 @@ func checkDisplacedFile(t *testing.T, change string, written bool) {
 		t.Fatal(err)
 	}
 	defer guard.Close()
-	old := displacedFile{dir: root, guard: guard, name: "file", original: "original", mode: 0o644}
+	initial, err := guard.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := displacedFile{dir: root, guard: guard, name: "file", original: "original", mode: 0o644, before: initial}
 	if err := root.Rename(old.name, old.original); err != nil {
 		t.Fatal(err)
 	}
@@ -229,6 +233,7 @@ func checkDisplacedFile(t *testing.T, change string, written bool) {
 	}
 	want := "before"
 	wantMode := os.FileMode(0o644)
+	wantGroup := -1
 	switch change {
 	case "lease break":
 		// Trigger a pending break without waiting for the guard to close.
@@ -245,6 +250,24 @@ func checkDisplacedFile(t *testing.T, change string, written bool) {
 		}
 	case "xattr":
 		setTestAttr(t, filepath.Join(dir, old.original))
+	case "group":
+		var before unix.Stat_t
+		if err := unix.Fstat(int(observer.Fd()), &before); err != nil {
+			t.Fatal(err)
+		}
+		groups, err := os.Getgroups()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, group := range groups {
+			if group != int(before.Gid) && observer.Chown(-1, group) == nil {
+				wantGroup = group
+				break
+			}
+		}
+		if wantGroup < 0 {
+			t.Skip("requires membership in a second group")
+		}
 	case "swapped file":
 		if err := root.Rename(old.original, "saved"); err != nil {
 			t.Fatal(err)
@@ -272,6 +295,12 @@ func checkDisplacedFile(t *testing.T, change string, written bool) {
 		}
 	}
 	expect(t, filepath.Join(dir, retained), want)
+	if wantGroup >= 0 {
+		var info unix.Stat_t
+		if err := unix.Stat(filepath.Join(dir, retained), &info); err != nil || int(info.Gid) != wantGroup {
+			t.Fatalf("lost updated group %d", wantGroup)
+		}
+	}
 	if info, err := root.Stat(retained); err != nil || info.Mode().Perm() != wantMode {
 		t.Fatalf("lost original permissions, expected %o, got %v (%v)", wantMode, info, err)
 	}

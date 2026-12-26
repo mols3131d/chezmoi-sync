@@ -33,7 +33,7 @@ func (c Client) recover(cfg config, apply bool, result *Report) error {
 	} else if missing {
 		return errors.New("recovery could not confirm the recorded baseline")
 	}
-	if err := j.clear(); err != nil {
+	if err := j.clear(r); err != nil {
 		return err
 	}
 	result.Recovered = []string{r.Path}

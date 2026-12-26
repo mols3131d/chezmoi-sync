@@ -126,7 +126,7 @@ func publishStaged(base *os.Root, path string, data []byte, mode os.FileMode,
 		return false, err
 	}
 	old := displacedFile{
-		dir: dir, guard: guard, name: name, original: filepath.Join(stage, "original"), mode: previousMode,
+		dir: dir, guard: guard, name: name, original: filepath.Join(stage, "original"), mode: previousMode, before: guarded,
 	}
 	if err := dir.Rename(name, old.original); err != nil {
 		return false, err
@@ -157,6 +157,7 @@ type displacedFile struct {
 	guard          *os.File
 	name, original string
 	mode           os.FileMode
+	before         os.FileInfo
 }
 
 // A read-only descriptor can still change permissions on Linux. Check the
@@ -171,6 +172,7 @@ func (old displacedFile) check() error {
 		return err
 	}
 	if !moved.Mode().IsRegular() || !os.SameFile(held, moved) ||
+		!sameOwner(old.before, held) || !sameOwner(old.before, moved) ||
 		held.Mode().Perm() != old.mode || moved.Mode().Perm() != old.mode {
 		return errChanged
 	}

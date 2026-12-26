@@ -55,6 +55,43 @@ func TestInterruptedWriter(t *testing.T) {
 
 func TestRecovery(t *testing.T) {
 	bin := buildCLI(t)
+	t.Run("journal becomes read only", func(t *testing.T) {
+		requireUnix(t)
+		if os.Geteuid() == 0 {
+			t.Skip("requires ordinary directory permissions")
+		}
+		s := newSandbox(t, bin)
+		s.baseline(t, "a", "b")
+		old := s.tool(t, "chezmoi", "state", "get", "--bucket=entryState", "--key="+filepath.ToSlash(filepath.Join(s.home, "a")))
+		save(t, s.src, "a", "after\n")
+		save(t, s.src, "b", "later\n")
+		journal := filepath.Join(s.home, ".chezmoi-sync")
+		t.Cleanup(func() { os.Chmod(journal, 0o700) })
+		probe := s.probe(t, "reset-batch")
+		probe.env = append(probe.env, "TEST_SYNC_OLD_STATE="+old, "TEST_SYNC_READONLY_JOURNAL="+journal)
+		r := probe.json(t, "sync", "--apply")
+		if err := os.Chmod(journal, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		r.expect(t, true, "baseline", "b")
+		if !slices.Equal(r.Unverified, []string{"a"}) {
+			t.Fatalf("expected unverified a: %+v", r)
+		}
+		if len(r.Recovery) != 2 || r.Recovery[0].Path != "a" || r.Recovery[1].Path != "b" {
+			t.Fatalf("expected both records after failed cleanup: %+v", r.Recovery)
+		}
+		// Clearing the completed file must leave the other path protected.
+		s.json(t, "recover", "--apply", "b").expect(t, true, "")
+		status := s.json(t, "status", "a")
+		if len(status.Recovery) != 1 || status.Recovery[0].Path != "a" {
+			t.Fatalf("lost the recovery record for a: %+v", status)
+		}
+		s.json(t, "recover", "a").expect(t, true, "")
+		save(t, s.home, "a", "before\n")
+		s.json(t, "sync", "--apply").expect(t, false, "recover")
+		s.json(t, "sync", "--apply", "a").expect(t, false, "recover")
+		checkFile(t, s.home, "a", "before\n")
+	})
 	t.Run("missing effective source", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, ".chezmoiroot", "src\n")

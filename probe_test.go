@@ -171,6 +171,11 @@ func intercept(real string, args []string) int {
 				panic(err)
 			}
 			record("baseline reset")
+			if dir := os.Getenv("TEST_SYNC_READONLY_JOURNAL"); dir != "" {
+				if err := os.Chmod(dir, 0o500); err != nil {
+					panic(err)
+				}
+			}
 		}
 	}
 	if set && mode == "pause-state" {
