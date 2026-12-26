@@ -1,14 +1,56 @@
 package syncer
 
 import (
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
+
+func TestPublishRefusesInheritedACL(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	put(t, path, "before")
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// Linux POSIX ACL xattr format v2. The mask grants a named user
+	// read access while the owning group has none, even under mode 0640.
+	order := binary.LittleEndian
+	acl := order.AppendUint32(nil, 2)
+	for _, entry := range []struct {
+		tag, perm uint16
+		id        uint32
+	}{
+		{1, 7, ^uint32(0)},  // owner
+		{2, 4, 1234567},     // named user
+		{4, 0, ^uint32(0)},  // group
+		{16, 4, ^uint32(0)}, // mask
+		{32, 0, ^uint32(0)}, // other
+	} {
+		acl = order.AppendUint16(acl, entry.tag)
+		acl = order.AppendUint16(acl, entry.perm)
+		acl = order.AppendUint32(acl, entry.id)
+	}
+	if err := unix.Setxattr(dir, "system.posix_acl_default", acl, 0); errors.Is(err, unix.ENOTSUP) {
+		t.Skip("filesystem does not support POSIX ACLs")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	written, err := publish(testRoot(t, dir), path, []byte("synced"), 0o640, digest([]byte("before")), 0o640)
+	if written || err == nil || !strings.Contains(err.Error(), "ACL") {
+		t.Errorf("expected inherited ACL rejection, got %v, %v", written, err)
+	}
+	if _, err := unix.Getxattr(path, "system.posix_acl_access", nil); !errors.Is(err, unix.ENODATA) {
+		t.Errorf("unexpected access ACL: %v", err)
+	}
+	expect(t, path, "before")
+}
 
 func openTestWriter(t *testing.T, path string) *os.File {
 	t.Helper()

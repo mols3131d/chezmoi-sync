@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -27,6 +28,13 @@ func checkReplacementOwner(dir *os.Root, next string, original os.FileInfo) erro
 // Replacement creates a new inode. Do not discard metadata that chezmoi's
 // file mode and content digest cannot represent or safely transfer.
 func checkReplacementMetadata(path string) error {
+	// The staging directory inherits the parent's default ACL and passes
+	// it on to the staged file. chmod alone only changes the ACL mask.
+	if _, err := unix.Getxattr(filepath.Dir(path), "system.posix_acl_default", nil); err == nil {
+		return errors.New("replacement would inherit a default POSIX ACL")
+	} else if !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) {
+		return fmt.Errorf("check default POSIX ACL: %w", err)
+	}
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
 		return errors.New("cannot check file metadata before replacement")
@@ -58,8 +66,11 @@ func checkFileMetadata(f *os.File) error {
 		return fmt.Errorf("list extended attributes: %w", err)
 	}
 	for name := range strings.SplitSeq(string(names[:n]), "\x00") {
-		if strings.HasPrefix(name, "user.") || name == "system.posix_acl_access" || name == "security.capability" {
-			return errors.New("replacement would discard extended attributes or permissions")
+		if name == "system.posix_acl_access" {
+			return errors.New("file has a POSIX access ACL; review required")
+		}
+		if strings.HasPrefix(name, "user.") || name == "security.capability" {
+			return errors.New("file has extended attributes or capabilities; review required")
 		}
 	}
 	return nil

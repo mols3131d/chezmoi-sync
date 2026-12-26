@@ -86,7 +86,7 @@ func (c Client) reconcile(cfg config, r intent) (Change, bool, error) {
 	current := item.expected()
 	record := !known || base != current
 	if record {
-		if current != r.Expected || item.sourceMode != r.SourceMode ||
+		if current != r.Expected || !sameFileMode(item.sourceMode, r.SourceMode) ||
 			known != (r.Previous != nil) || (known && base != *r.Previous) {
 			return item, false, errors.New("files or baseline differ from the interrupted operation")
 		}

@@ -77,6 +77,9 @@ func publishStaged(base *os.Root, path string, data []byte, mode os.FileMode,
 		err = f.Chmod(mode.Perm())
 	}
 	if err == nil {
+		err = checkFileMetadata(f)
+	}
+	if err == nil {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {

@@ -55,6 +55,17 @@ func TestInterruptedWriter(t *testing.T) {
 
 func TestRecovery(t *testing.T) {
 	bin := buildCLI(t)
+	t.Run("masked capture", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.home, ".config/chezmoi/chezmoi.toml", "umask = 18\n")
+		s.baseline(t, "example")
+		save(t, s.home, "example", "private edit\n")
+		s.probe(t, "fail-state").json(t, "sync", "--apply", "example").expect(t, true, "chezmoi state")
+		s.json(t, "recover", "example").expect(t, true, "")
+		s.json(t, "recover", "--apply", "example").expect(t, true, "")
+		checkFile(t, s.src, "example", "private edit\n")
+		s.json(t, "status", "example").plan(t)
+	})
 	t.Run("ignored directory", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		s.baseline(t, "a")

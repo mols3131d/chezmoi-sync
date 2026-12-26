@@ -11,6 +11,27 @@ import (
 
 func TestSyncPolicies(t *testing.T) {
 	bin := buildCLI(t)
+	t.Run("truncated managed entries", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "a", "safe\n")
+		save(t, s.src, "create_b", "created only once\n")
+		save(t, s.src, "z", marker+"\n")
+		if err := os.Mkdir(filepath.Join(s.home, "b"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		plan := s.json(t, "status")
+		preview := s.json(t, "sync", "--dry-run")
+		apply := s.json(t, "sync", "--apply")
+		wantMissing(t, s.home, "a")
+		wantMissing(t, s.home, "z")
+		for _, result := range []report{plan, preview, apply} {
+			result.expect(t, false, "incomplete managed")
+		}
+		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
+		s.json(t, "status").expect(t, false, "incomplete managed")
+		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nb\n")
+		s.json(t, "status").plan(t, "apply z")
+	})
 	for _, kind := range []string{"invalid manifest", "unreadable", "nested pattern"} {
 		t.Run("ignored directory "+kind, func(t *testing.T) {
 			s := newSandbox(t, bin)
