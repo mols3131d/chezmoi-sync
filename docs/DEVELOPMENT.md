@@ -54,6 +54,10 @@ The CLI checks a file with Betterleaks and revalidates its content digest and so
 
 [Configuration checks](../internal/syncer/config_targets.go) protect the active chezmoi configuration and its symlink target in both directions. Deploying a new config file in an XDG search directory can also change the next command. The checks compare the directories themselves, including aliases, so a sample config outside the search path can still be synced.
 
+[External discovery](../internal/syncer/selection.go) applies [static directory exclusions](../internal/syncer/ignore.go) before reading manifests. It uses the same glob matcher as chezmoi 2.75. A templated ignore rule can depend on the command, so preflight keeps checking manifests when it cannot establish a static exclusion. Config lookup and manifest parsing use an empty temporary source directory to keep chezmoi's template loader out of ignored trees.
+
+For a home edit, the new source mode is the old source mode restricted by chezmoi's effective umask. The journal stores that installed mode for verification and recovery. On Linux the installer also refuses to change the original owner or group.
+
 [File installation](../internal/syncer/publish.go) stages the checked bytes in the parent directory. An existing file moves aside for a content and mode check. A hard link publishes the new file only if the name is still available. Another writer can create the name in that interval. Keep any displaced original if restoring it would overwrite the new file.
 
 For replacements, [Linux](../internal/syncer/writer_linux.go) takes a read lease and checks for break requests. It refuses 9p mounts and files for which a lease cannot be acquired. [Windows](../internal/syncer/writer_windows.go) opens the original without write sharing and allows renaming it. Both reject an existing ordinary writer before moving the original. Other operating systems currently refuse replacements. Use local storage and avoid concurrent editors. Remote clients, writable memory mappings and changes after the last check are outside this guarantee.

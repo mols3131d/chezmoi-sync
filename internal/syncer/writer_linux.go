@@ -6,9 +6,23 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
+
+func checkReplacementOwner(dir *os.Root, next string, original os.FileInfo) error {
+	staged, err := dir.Lstat(next)
+	if err != nil {
+		return err
+	}
+	before := original.Sys().(*syscall.Stat_t)
+	after := staged.Sys().(*syscall.Stat_t)
+	if before.Uid != after.Uid || before.Gid != after.Gid {
+		return errors.New("replacement would change file owner or group; review required")
+	}
+	return nil
+}
 
 // Replacement creates a new inode. Do not discard metadata that chezmoi's
 // file mode and content digest cannot represent or safely transfer.

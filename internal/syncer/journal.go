@@ -209,6 +209,11 @@ func (j *journal) begin(cfg config, item Change, earlier, later []string) error 
 		Recovery: Recovery{Path: item.Path, Action: item.Action, Stage: filepath.ToSlash(stage), Earlier: earlier, Later: later},
 		Previous: item.base, Expected: item.expected(), SourceMode: item.sourceMode,
 	}
+	if item.Action == capture {
+		// Keep stricter source permissions and apply chezmoi's effective
+		// umask to the replacement. Recovery needs the installed mode.
+		r.SourceMode &^= cfg.Umask.Perm()
+	}
 	if !r.valid() {
 		return errors.New("invalid sync intent")
 	}

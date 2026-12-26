@@ -11,7 +11,7 @@ import (
 // The active config can be a symlink into either tree. Check the actual
 // write target before preflight and again after rendering each file.
 func (c Client) checkConfigTargets(items []Change) error {
-	raw, err := c.output("execute-template", "{{ .chezmoi.configFile }}")
+	raw, err := c.staticTemplate("{{ .chezmoi.configFile }}", nil)
 	if err != nil {
 		return err
 	}

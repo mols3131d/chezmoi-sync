@@ -1,9 +1,11 @@
 package syncer
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,8 +25,13 @@ func (c Client) output(args ...string) ([]byte, error) {
 // A writing child can outlive the CLI. Keep the same lock in that process
 // until it exits, even when the parent dies without running its defers.
 func (c Client) run(lock *os.File, args ...string) ([]byte, error) {
+	return c.runInput(lock, nil, args...)
+}
+
+func (c Client) runInput(lock *os.File, stdin io.Reader, args ...string) ([]byte, error) {
 	flags := append([]string{"--no-tty", "--no-pager", "--color=false", "--force=false"}, c.flags...)
 	cmd := exec.Command("chezmoi", append(flags, args...)...)
+	cmd.Stdin = stdin
 	cmd.Env = repositoryEnv()
 	if lock != nil {
 		inheritLock(cmd, lock)
@@ -34,6 +41,17 @@ func (c Client) run(lock *os.File, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("chezmoi %s: %w", args[0], err)
 	}
 	return data, nil
+}
+
+// execute-template normally walks even ignored source directories to load
+// template data. These queries need only the config and built-in parsers.
+func (c Client) staticTemplate(template string, data []byte) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "chezmoi-sync-template-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(dir)
+	return c.runInput(nil, bytes.NewReader(data), "execute-template", "--source", dir, "--with-stdin", template)
 }
 
 func (c Client) decode(out any, args ...string) error {
@@ -49,6 +67,7 @@ func (c Client) decode(out any, args ...string) error {
 
 type config struct {
 	DestDir, SourceDir, WorkingTree, Mode string
+	Umask                                 os.FileMode
 	Git                                   struct{ AutoAdd, AutoCommit, AutoPush bool }
 	Hooks                                 map[string]json.RawMessage
 	Update                                struct{ Command string }

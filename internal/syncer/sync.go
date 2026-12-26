@@ -81,7 +81,7 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 	for i, path := range result.Applied {
 		item := result.Changes[i]
 		if i != len(result.Changes)-1 {
-			if err := c.verifyWrite(item); err != nil {
+			if err := c.verifyWrite(item, completed[i].SourceMode); err != nil {
 				result.Unverified = append(result.Unverified, path)
 				writeErr = errors.Join(writeErr, fmt.Errorf("%q: final verification failed: %w", path, err))
 				// A changed template with a valid baseline can be planned
@@ -231,19 +231,26 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 	if err := c.checkConfigTargets([]Change{item}); err != nil {
 		return err
 	}
+	root, path := cfg.home, item.file.Absolute
+	mode, previous, previousMode := item.mode, item.home, item.homeMode
+	r := cfg.journal.current
+	if item.Action == capture {
+		current, err := c.config()
+		if err != nil {
+			return err
+		}
+		if current.Umask != cfg.Umask {
+			return fmt.Errorf("umask changed: %w", errChanged)
+		}
+		root, path = cfg.checkout, item.file.SourceAbsolute
+		mode, previous, previousMode = r.SourceMode, item.target, item.sourceMode
+	}
 	if err := c.checkMapping(item); err != nil {
 		return err
 	}
 	if err := cfg.checkRoots(); err != nil {
 		return err
 	}
-	root, path := cfg.home, item.file.Absolute
-	mode, previous, previousMode := item.mode, item.home, item.homeMode
-	if item.Action == capture {
-		root, path = cfg.checkout, item.file.SourceAbsolute
-		mode, previous, previousMode = item.sourceMode, item.target, item.sourceMode
-	}
-	r := cfg.journal.current
 	written, err := publishStaged(root, path, data, mode, previous, previousMode, filepath.Base(r.Stage))
 	if written {
 		if err == nil {
@@ -253,7 +260,7 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 			err = c.recordWrite(cfg, item, r.Expected)
 		}
 		if err == nil {
-			err = c.verifyWrite(item)
+			err = c.verifyWrite(item, r.SourceMode)
 		}
 		if err != nil {
 			result.Unverified = append(result.Unverified, item.Path)
@@ -274,8 +281,14 @@ func (c Client) recordWrite(cfg config, item Change, expected entry) error {
 	return err
 }
 
-func (c Client) verifyWrite(item Change) error {
+func (c Client) verifyWrite(item Change, sourceMode os.FileMode) error {
 	verifyErr := c.verify(item)
+	if item.Action == capture {
+		info, err := os.Lstat(item.file.SourceAbsolute)
+		if err != nil || !info.Mode().IsRegular() || !sameFileMode(info.Mode(), sourceMode) {
+			verifyErr = errors.Join(verifyErr, fmt.Errorf("source mode: %w", errChanged))
+		}
+	}
 	var stored entry
 	if err := c.decode(&stored, "state", "get", "--bucket=entryState", "--key="+filepath.ToSlash(item.file.Absolute)); err != nil {
 		return errors.Join(verifyErr, errBaseline, err)

@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -125,15 +126,28 @@ func (c Client) readStatus(targets []string, statuses map[string]string) error {
 // before discovery, using chezmoi's format readers without rendering the file.
 func (c Client) checkExternals(root string) error {
 	source := os.DirFS(root)
+	var ignore directoryIgnores
 	return fs.WalkDir(source, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		inside := strings.Contains("/"+path, "/.chezmoiexternals/")
 		if d.IsDir() {
-			if path != "." && strings.HasPrefix(d.Name(), ".") && d.Name() != ".chezmoiexternals" {
+			switch {
+			case path == "." || d.Name() == ".chezmoiexternals":
+				return nil
+			case strings.HasPrefix(d.Name(), "."):
+				return fs.SkipDir
+			case !inside && strings.HasPrefix(strings.TrimPrefix(d.Name(), "remove_"), "external_"):
+				// Under external_ directories chezmoi treats names literally.
+				return fs.SkipDir
+			case !inside && ignore.matches(path):
 				return fs.SkipDir
 			}
 			return nil
+		}
+		if !inside && (d.Name() == ".chezmoiignore" || d.Name() == ".chezmoiignore.tmpl") {
+			return ignore.add(source, path, d)
 		}
 		// Match chezmoi's two discovery rules. A standalone manifest has
 		// an exact name. Inside .chezmoiexternals, dotfiles are ignored.
@@ -143,7 +157,7 @@ func (c Client) checkExternals(root string) error {
 		switch {
 		case d.Name() == ".chezmoiexternals":
 			return fmt.Errorf("expected an external manifest directory %q", path)
-		case strings.Contains("/"+path, "/.chezmoiexternals/"):
+		case inside:
 			if strings.HasPrefix(d.Name(), ".") {
 				return nil
 			}
@@ -185,9 +199,13 @@ func (c Client) checkManifest(source fs.FS, path, parser string) error {
 		return fmt.Errorf("templated external manifest %q needs review before discovery", path)
 	}
 	var entries map[string]map[string]any
-	template := fmt.Sprintf("{{ include %q | %s | toJson }}", path, parser)
-	if err := c.decode(&entries, "execute-template", template); err != nil {
+	template := fmt.Sprintf("{{ .chezmoi.stdin | %s | toJson }}", parser)
+	raw, err := c.staticTemplate(template, data)
+	if err != nil {
 		return fmt.Errorf("check external manifest %q: %w", path, err)
+	}
+	if json.Unmarshal(raw, &entries) != nil {
+		return fmt.Errorf("invalid external manifest %q", path)
 	}
 	for _, entry := range entries {
 		supported := false

@@ -111,6 +111,36 @@ func TestPublishRefusesOpenWriter(t *testing.T) {
 	}
 }
 
+func TestPublishPreservesGroup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	put(t, path, "before")
+	var original unix.Stat_t
+	if err := unix.Stat(path, &original); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range groups {
+		if group == int(original.Gid) || os.Chown(path, -1, group) != nil {
+			continue
+		}
+		written, err := publish(testRoot(t, dir), path, []byte("synced"), 0o600, digest([]byte("before")), 0o600)
+		if written || err == nil {
+			t.Fatal("replaced a file with a different group")
+		}
+		var after unix.Stat_t
+		if err := unix.Stat(path, &after); err != nil || int(after.Gid) != group || after.Ino != original.Ino {
+			t.Fatal("lost group or original inode")
+		}
+		expect(t, path, "before")
+		return
+	}
+	t.Skip("requires membership in another group")
+}
+
 func TestWriterGuardAfterRead(t *testing.T) {
 	for _, change := range []string{"lease break", "chmod", "xattr", "swapped file"} {
 		for _, when := range []string{"before link", "after link"} {

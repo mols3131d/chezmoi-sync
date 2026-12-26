@@ -116,6 +116,9 @@ func publishStaged(base *os.Root, path string, data []byte, mode os.FileMode,
 	if !os.SameFile(current, guarded) || guarded.Mode().Perm() != previousMode {
 		return false, errChanged
 	}
+	if err := checkReplacementOwner(dir, next, guarded); err != nil {
+		return false, err
+	}
 	if err := checkWriterGuard(guard); err != nil {
 		return false, err
 	}

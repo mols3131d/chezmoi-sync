@@ -3,10 +3,59 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
+	"testing"
 	"time"
 )
+
+func TestCaptureUmask(t *testing.T) {
+	bin := buildCLI(t)
+	for _, tc := range []struct {
+		name     string
+		process  int
+		config   string
+		original os.FileMode
+	}{
+		{"process", 0o077, "", 0o644},
+		{"configuration", 0o022, "umask = 63\n", 0o644},
+		{"stricter source", 0o022, "", 0o600},
+		{"recovery", 0o077, "umask = 63\n", 0o644},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			// Subprocesses inherit the mask. Keep these cases sequential.
+			previous := syscall.Umask(tc.process)
+			defer syscall.Umask(previous)
+			if tc.config != "" {
+				save(t, s.home, ".config/chezmoi/chezmoi.toml", tc.config)
+			}
+			s.baseline(t, "private_example")
+			source := filepath.Join(s.src, "private_example")
+			if err := os.Chmod(source, tc.original); err != nil {
+				t.Fatal(err)
+			}
+			save(t, s.home, "example", "private edit\n")
+			s.json(t, "sync", "--dry-run", "example").expect(t, true, "")
+			if mode(t, source) != tc.original {
+				t.Fatal("preview changed source permissions")
+			}
+			if tc.name == "recovery" {
+				s.probe(t, "fail-state").json(t, "sync", "--apply", "example").expect(t, true, "chezmoi state")
+				s.json(t, "recover", "--apply", "example").expect(t, true, "")
+			} else {
+				s.json(t, "sync", "--apply", "example").expect(t, true, "", "example")
+			}
+			checkFile(t, s.src, "private_example", "private edit\n")
+			if got := mode(t, source); got != 0o600 {
+				t.Fatalf("source mode %o, want 0600", got)
+			}
+			s.json(t, "status", "example").plan(t)
+		})
+	}
+}
 
 // Kill the isolated process group so a timed-out CLI cannot leave
 // chezmoi or Git running while the sandbox is removed.

@@ -8,7 +8,10 @@ tool (
 	mvdan.cc/gofumpt
 )
 
-require golang.org/x/sys v0.51.0
+require (
+	github.com/bmatcuk/doublestar/v4 v4.10.7
+	golang.org/x/sys v0.51.0
+)
 
 require (
 	github.com/miekg/gotmplfmt v1.0.25 // indirect

@@ -90,3 +90,30 @@ func TestRejectEagerExternalsBeforeDiscovery(t *testing.T) {
 		t.Fatalf("unexpected attempts to download an external archive: %d", n)
 	}
 }
+
+func TestExternalDirectoryExceptions(t *testing.T) {
+	f := setup(t)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		requests.Add(1)
+	}))
+	defer server.Close()
+	put(t, filepath.Join(f.src, "chosen"), "safe")
+	put(t, filepath.Join(f.src, "private_dot_cache", ".chezmoiexternal.toml"),
+		fmt.Sprintf("[other]\ntype='archive'\nurl='%s'\n", server.URL))
+	request := Request{Command: "status", Paths: []string{"chosen"}}
+	rules := filepath.Join(f.src, ".chezmoiignore")
+	put(t, rules, ".betterleaks*.toml\n.cache/\n")
+	if result, err := f.Run(request); err != nil || len(result.Changes) != 1 {
+		t.Fatalf("ignored archive affected selection: %+v, %v", result, err)
+	}
+	for _, pattern := range []string{".cache/\n!.cache/", "!.cache/\n.cache/", "{{ if false }}.cache/{{ end }}"} {
+		put(t, rules, ".betterleaks*.toml\n"+pattern+"\n")
+		if _, err := f.Run(request); err == nil || !strings.Contains(err.Error(), "external manifest") {
+			t.Fatalf("active archive for %q escaped preflight: %v", pattern, err)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("unexpected requests: %d", n)
+	}
+}

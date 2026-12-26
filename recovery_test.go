@@ -55,6 +55,17 @@ func TestInterruptedWriter(t *testing.T) {
 
 func TestRecovery(t *testing.T) {
 	bin := buildCLI(t)
+	t.Run("ignored directory", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		s.baseline(t, "a")
+		save(t, s.src, "a", "edited\n")
+		s.probe(t, "fail-state").json(t, "sync", "--apply").expect(t, true, "chezmoi state")
+		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nignored/\n")
+		save(t, s.src, "ignored/.chezmoiexternal.toml", "invalid toml")
+		s.json(t, "recover", "a").expect(t, true, "")
+		s.json(t, "recover", "--apply", "a").expect(t, true, "")
+		s.json(t, "status", "a").plan(t)
+	})
 	t.Run("ignored external backup", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		s.baseline(t, "a")

@@ -11,6 +11,38 @@ import (
 
 func TestSyncPolicies(t *testing.T) {
 	bin := buildCLI(t)
+	for _, kind := range []string{"invalid manifest", "unreadable", "nested pattern"} {
+		t.Run("ignored directory "+kind, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			save(t, s.src, "chosen", "safe\n")
+			save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nignored/\n")
+			switch kind {
+			case "invalid manifest":
+				save(t, s.src, "ignored/.chezmoiexternal.toml", "invalid toml")
+			case "unreadable":
+				requireUnix(t)
+				path := filepath.Join(s.src, "ignored")
+				if err := os.Mkdir(path, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { os.Chmod(path, 0o700) })
+				if _, err := os.ReadDir(path); err == nil {
+					t.Skip("user can read mode 000 directories")
+				}
+				save(t, s.src, ".chezmoiexternal.toml", "# empty manifest\n")
+			case "nested pattern":
+				save(t, s.src, "dot_config/.chezmoiignore", "cache-*/ # generated\n")
+				save(t, s.src, "dot_config/private_cache-1/.chezmoiexternal.yaml", "{{ invalid }}")
+			}
+			s.tool(t, "chezmoi", "managed")
+			plan := s.json(t, "status", "chosen")
+			apply := s.json(t, "sync", "--apply", "chosen")
+			plan.expect(t, false, "")
+			plan.plan(t, "apply chosen")
+			apply.expect(t, true, "", "chosen")
+			checkFile(t, s.home, "chosen", "safe\n")
+		})
+	}
 	for _, tc := range []struct{ name, file, body string }{
 		{"default", "chezmoi.toml", "[git]\nautoAdd=true\nautoCommit=true\n"},
 		{"fallback", "chezmoi.yaml", "git:\n  autoAdd: true\n"},
