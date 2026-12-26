@@ -14,6 +14,8 @@ description: >-
 | `chezmoi-sync update` | Pull the source checkout without changing home files. |
 | `chezmoi-sync sync --dry-run [path ...]` | Check selected changes without writing files. |
 | `chezmoi-sync sync --apply [path ...]` | Write and verify the reviewed changes. |
+| `chezmoi-sync recover path` | Check one unfinished write without changing anything. |
+| `chezmoi-sync recover --apply path` | Confirm or repair the recorded baseline after review. |
 
 Omitting paths selects all pending changes.
 
@@ -30,8 +32,16 @@ Omitting paths selects all pending changes.
 ## Selection and recovery
 
 - `status` accepts unchanged managed files and lists only pending changes. An explicit sync rejects the selection if any named file has no change. Both commands reject invalid and unmanaged paths.
-- `??` marks an entry left for manual review, including modifiers, encrypted files and external files. Select ordinary files explicitly. External archives and templated external manifests can trigger downloads during discovery, so they block the whole plan.
+- `??` marks an entry left for manual review, including unfinished writes, modifiers, encrypted files and external files. Select ordinary files explicitly. External archives and templated external manifests can trigger downloads during discovery, so they block the whole plan.
 - Sync checks the full text with Betterleaks under both slash-separated paths relative to home and to the Git working tree. Resolve conflicts, unsafe directory permissions and changes to the active chezmoi configuration separately.
 - Review a blank home edit before capturing it. An ordinary source containing only whitespace tells chezmoi to remove the destination. Use the `empty_` attribute on the source if you intend to keep the file.
-- In JSON, `checked` indicates preflight success. `applied` lists verified writes. `unverified` lists writes needing inspection, including templates invalidated by later writes. Run `status` again before retrying.
-- If interrupted, inspect any `.chezmoi-sync-*/original` file next to the target. Compare it with the current file before restoring an edit. Avoid running other writers during sync.
+- In a sync report, `checked` indicates preflight success. `applied` lists verified writes. `unverified` lists writes needing inspection, including templates invalidated by later writes. `failed` identifies an attempted file that was not installed. `skipped` lists later paths that were never attempted.
+- After writing, a full sync checks for additional changes such as a previously clean template with a changed input. It lists these in `remaining` and exits with an error so you can review them. An explicit selection stays within its original scope.
+
+## Recover an interrupted write
+
+1. Stop other writers. Keep the private `.chezmoi-sync` directory in the destination root intact. Run `chezmoi-sync status --json` to see `recovery` records even if both files now match. An unfinished path blocks a full sync, update and selections that include it. Other paths can still be selected explicitly.
+2. Check `path`, `action`, `earlier` and `later` for the interrupted batch. The `stage` location is relative to the home directory for `apply` and the Git working tree for `re-add`. It may already be gone. If present, compare `original` and `new` with both live files. Preserve any edits and move the retained directory somewhere safe outside the checkout. Never commit staged copies.
+3. Run `chezmoi-sync recover path` using the home path. If a file is missing, its permissions changed or the files disagree, decide which changes to keep. Reconcile the files manually and verify the intended state with chezmoi before retrying recovery. A missing name might be an intentional deletion.
+4. When the check passes, run `chezmoi-sync recover --apply path`. It confirms the current baseline or records the exact checked result when the previous baseline is still intact. If you have already completed a removal in chezmoi, both files, the mapping, the staging directory and the baseline must all be absent. Recovery does not copy, remove or roll back either file. It lists the confirmed path in `recovered`.
+5. Run `chezmoi-sync status` again and preview the paths you still want. A new sync makes a new plan and can include edits made since the interruption.

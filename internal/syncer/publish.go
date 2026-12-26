@@ -1,9 +1,9 @@
 package syncer
 
 import (
-	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,24 +41,24 @@ func openParent(base *os.Root, parent string) (*os.Root, error) {
 	return dir, nil
 }
 
-// publish installs only the checked bytes. Rename alone would silently
+// publishStaged installs only the checked bytes. Rename alone would silently
 // overwrite an editor's save between the last check and the replacement.
-// Move the existing entry aside, inspect the entry actually moved, and
-// use a no-replace link so that a newly created path always wins.
-func publish(base *os.Root, path string, data []byte, mode os.FileMode, previous string, previousMode os.FileMode) (written bool, err error) {
+// The caller supplies the unique staging directory name recorded for recovery.
+func publishStaged(base *os.Root, path string, data []byte, mode os.FileMode,
+	previous string, previousMode os.FileMode, stage string,
+) (written bool, err error) {
 	parent, name := filepath.Split(path)
 	dir, err := openParent(base, parent)
 	if err != nil {
 		return false, err
 	}
 	defer dir.Close()
-	stage := ".chezmoi-sync-" + rand.Text()
 	if err := dir.Mkdir(stage, 0o700); err != nil {
 		return false, err
 	}
 	defer func() {
-		if e := dir.Remove(stage); e != nil && err == nil {
-			err = fmt.Errorf("remove staging directory %q: %w", stage, e)
+		if e := dir.Remove(stage); e != nil {
+			err = errors.Join(err, fmt.Errorf("remove staging directory %q: %w", filepath.Join(parent, stage), e))
 		}
 	}()
 
@@ -75,6 +75,9 @@ func publish(base *os.Root, path string, data []byte, mode os.FileMode, previous
 	_, err = f.Write(data)
 	if err == nil {
 		err = f.Chmod(mode.Perm())
+	}
+	if err == nil {
+		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return false, err
@@ -98,46 +101,96 @@ func publish(base *os.Root, path string, data []byte, mode os.FileMode, previous
 	if err != nil || !current.Mode().IsRegular() || current.Mode().Perm() != previousMode {
 		return false, errChanged
 	}
-	old := filepath.Join(stage, "original")
-	if err := dir.Rename(name, old); err != nil {
-		return false, err
+
+	// A writer can keep using a displaced file even after its last name
+	// disappears. Guard the original through its restoration or removal.
+	guard, err := openGuardedFile(dir, name)
+	if err != nil {
+		return false, fmt.Errorf("cannot guard against concurrent writes: %w", err)
 	}
-	defer func() {
-		if !written {
-			// Never roll back over a newer file. If a directory arrived
-			// during the rename, it cannot be restored by hard link.
-			if info, e := dir.Lstat(old); e == nil && info.IsDir() {
-				if _, e := dir.Lstat(name); os.IsNotExist(e) && dir.Rename(old, name) == nil {
-					return
-				}
-				err = errors.Join(err, fmt.Errorf("directory retained at %q", filepath.Join(parent, old)))
-				return
-			}
-			if e := dir.Link(old, name); e != nil {
-				err = errors.Join(err, fmt.Errorf("original retained at %q: %w", filepath.Join(parent, old), e))
-				return
-			}
-		}
-		if e := dir.Remove(old); e != nil {
-			err = errors.Join(err, fmt.Errorf("original retained at %q: %w", filepath.Join(parent, old), e))
-		}
-	}()
-	info, err := dir.Lstat(old)
+	defer guard.Close()
+	guarded, err := guard.Stat()
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || !os.SameFile(current, info) || info.Mode().Perm() != previousMode {
+	if !os.SameFile(current, guarded) || guarded.Mode().Perm() != previousMode {
 		return false, errChanged
 	}
-	prior, err := dir.ReadFile(old)
+	if err := checkWriterGuard(guard); err != nil {
+		return false, err
+	}
+	old := displacedFile{
+		dir: dir, guard: guard, name: name, original: filepath.Join(stage, "original"), mode: previousMode,
+	}
+	if err := dir.Rename(name, old.original); err != nil {
+		return false, err
+	}
+	defer func() {
+		if e := old.finish(written); e != nil {
+			err = errors.Join(err, fmt.Errorf("original retained at %q: %w", filepath.Join(parent, old.original), e))
+		}
+	}()
+	if err := old.check(); err != nil {
+		return false, err
+	}
+	prior, err := io.ReadAll(guard)
 	if err != nil {
 		return false, err
 	}
 	if digest(prior) != previous {
 		return false, errChanged
 	}
-	if err := dir.Link(next, name); err != nil {
-		return false, fmt.Errorf("replace without overwriting: %w", err)
+	if err := old.install(next); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+type displacedFile struct {
+	dir            *os.Root
+	guard          *os.File
+	name, original string
+	mode           os.FileMode
+}
+
+// A read-only descriptor can still change permissions on Linux. Check the
+// open file and its staged name again after reading and before unlinking.
+func (old displacedFile) check() error {
+	moved, err := old.dir.Lstat(old.original)
+	if err != nil {
+		return err
+	}
+	held, err := old.guard.Stat()
+	if err != nil {
+		return err
+	}
+	if !moved.Mode().IsRegular() || !os.SameFile(held, moved) ||
+		held.Mode().Perm() != old.mode || moved.Mode().Perm() != old.mode {
+		return errChanged
+	}
+	return checkWriterGuard(old.guard)
+}
+
+func (old displacedFile) install(next string) error {
+	if err := old.check(); err != nil {
+		return err
+	}
+	if err := old.dir.Link(next, old.name); err != nil {
+		return fmt.Errorf("replace without overwriting: %w", err)
+	}
+	return nil
+}
+
+func (old displacedFile) finish(written bool) error {
+	if written {
+		// Keep both files if the original changed during publication.
+		if err := old.check(); err != nil {
+			return err
+		}
+	} else if err := old.dir.Link(old.original, old.name); err != nil {
+		// Never roll back over a new entry. A displaced directory also
+		// stays in staging because it cannot be restored by hard link.
+		return err
+	}
+	return old.dir.Remove(old.original)
 }

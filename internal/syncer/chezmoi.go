@@ -17,9 +17,18 @@ type Client struct {
 // Keep machine-readable output (possibly containing credentials) in memory.
 // Never pass child diagnostics or rendered contents through to the terminal.
 func (c Client) output(args ...string) ([]byte, error) {
+	return c.run(nil, args...)
+}
+
+// A writing child can outlive the CLI. Keep the same lock in that process
+// until it exits, even when the parent dies without running its defers.
+func (c Client) run(lock *os.File, args ...string) ([]byte, error) {
 	flags := append([]string{"--no-tty", "--no-pager", "--color=false", "--force=false"}, c.flags...)
 	cmd := exec.Command("chezmoi", append(flags, args...)...)
 	cmd.Env = repositoryEnv()
+	if lock != nil {
+		inheritLock(cmd, lock)
+	}
 	data, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("chezmoi %s: %w", args[0], err)
@@ -46,6 +55,8 @@ type config struct {
 
 	// Held from before planning until the last write has been verified.
 	home, checkout *os.Root
+	journal        *journal
+	pending        map[string]bool
 }
 
 func (cfg *config) openRoots() error {
@@ -76,6 +87,9 @@ func (cfg config) checkRoots() error {
 		if err != nil || !os.SameFile(held, current) {
 			return errChanged
 		}
+	}
+	if cfg.journal != nil {
+		return cfg.journal.check(cfg.home)
 	}
 	return nil
 }

@@ -56,6 +56,7 @@ type Change struct {
 	Reason string `json:"reason"`
 
 	file                       managedFile
+	base                       *entry
 	home, target               string
 	mode, homeMode, sourceMode os.FileMode
 }
@@ -72,8 +73,8 @@ func (c Client) plan(cfg config, selected map[string]bool, requireChanges bool) 
 			}
 		}
 	}
-	var state map[string]entry
-	if err := c.decode(&state, "state", "get-bucket", "--bucket=entryState", "--format=json"); err != nil {
+	state, err := c.baselines()
+	if err != nil {
 		return nil, err
 	}
 	changes := make([]Change, 0, len(statuses))
@@ -83,13 +84,27 @@ func (c Client) plan(cfg config, selected map[string]bool, requireChanges bool) 
 			return nil, fmt.Errorf("unexpected status for %q", path)
 		}
 		item := Change{Path: path, Status: statuses[path], file: file, Action: review}
+		if cfg.pending[path] {
+			item.Reason = "unfinished sync; inspect with recover"
+			changes = append(changes, item)
+			continue
+		}
 		base, known := state[filepath.ToSlash(file.Absolute)]
+		if known {
+			item.base = &base
+		}
 		if err := c.inspect(cfg, &item, base, known); err != nil {
 			return nil, fmt.Errorf("%q: %w", path, err)
 		}
 		changes = append(changes, item)
 	}
 	return changes, nil
+}
+
+func (c Client) baselines() (map[string]entry, error) {
+	var state map[string]entry
+	err := c.decode(&state, "state", "get-bucket", "--bucket=entryState", "--format=json")
+	return state, err
 }
 
 func digest(contents []byte) string {

@@ -11,6 +11,7 @@ Commands
   chezmoi-sync status   Show pending changes and their direction (default).
   chezmoi-sync update   Pull the source checkout and refresh the plan.
   chezmoi-sync sync     Preview changes by default. Use --apply to write.
+  chezmoi-sync recover  Check a single interrupted write before retrying.
 
 Options after a command
   --json       Print the command report as JSON.
@@ -41,8 +42,8 @@ The two status columns compare the last write with home, then home with
 the rendered source. Both home edits and conflicts can show MM.
 Git ahead/behind counts use the cached upstream. A successful status
 can still include review items.
-The marker ?? means a special entry was left unevaluated. Inspect it
-separately and select ordinary files by path to sync them.
+The marker ?? means an entry was left unevaluated. For an unfinished
+write, inspect the recovery report before syncing that path.
 
 ` + paths + `
 
@@ -76,14 +77,33 @@ Options
 Every explicit path must have a pending change. Betterleaks checks the
 full text under both home-relative and working-tree-relative paths.
 Review items, failed checks and a checkout behind its cached upstream
-block writes. Sync requires hard links. A later failure can leave files
-updated. In JSON, applied lists verified writes and unverified lists
-writes to recheck. Inspect status again before retrying.
+block writes. Sync requires hard links. Close programs writing to files.
+An error can leave earlier writes in place. In JSON, applied lists
+verified writes, unverified lists writes to recheck, failed identifies
+the file that could not be installed and skipped lists unattempted paths.
+A full sync also reports remaining changes discovered after writing.
+Check recovery entries before retrying.
 
 Examples
   chezmoi-sync sync
   chezmoi-sync sync --dry-run .gitconfig
   chezmoi-sync sync --apply .gitconfig`,
+
+	"recover": `chezmoi-sync recover [--apply] [--json] path
+
+Check one unfinished write by its home path. Preview is read-only.
+With --apply, confirm or repair the recorded baseline and clear the
+interruption record. This never replaces either file or deletes a backup.
+
+Review both files, their permissions and any staging directory first.
+Staging paths are relative to home for apply and the Git working tree
+for re-add. Preserve any original before moving the staging directory
+out of the way. If files disagree, reconcile them manually. A completed
+removal requires both files, the mapping and the baseline to be absent.
+
+Examples
+  chezmoi-sync recover .gitconfig
+  chezmoi-sync recover --apply .gitconfig`,
 }
 
 func showHelp(topics []string, stdout, stderr io.Writer) int {

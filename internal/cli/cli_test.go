@@ -22,7 +22,7 @@ func TestHelp(t *testing.T) {
 
 func TestCommandHelp(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	for _, command := range []string{"status", "update", "sync"} {
+	for _, command := range []string{"status", "update", "sync", "recover"} {
 		t.Run(command, func(t *testing.T) {
 			var first string
 			for _, args := range [][]string{{"help", command}, {command, "--help"}, {command, "-h"}, {command, "--json", "--help"}} {
@@ -56,6 +56,9 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"update", "--apply"}, 1},
 		{[]string{"update", "--dry-run"}, 1},
 		{[]string{"update", "file"}, 1},
+		{[]string{"recover"}, 1},
+		{[]string{"recover", "--apply", "a", "b"}, 1},
+		{[]string{"recover", "--dry-run", "a"}, 1},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -101,6 +104,9 @@ func TestPrintReport(t *testing.T) {
 			Unverified: []string{"my file"}, Error: "verify failed",
 		}, []string{"verified: first", "written, recheck: my file"}, "verified: my file"},
 		{"blocked", syncer.Report{Error: "no upstream"}, nil, "No pending"},
+		{"interrupted", syncer.Report{Recovery: []syncer.Recovery{{Path: "a", Action: "apply", Stage: "stage", Earlier: []string{"e"}, Later: []string{"l"}}}, Checked: true}, []string{"recover --apply", "unfinished apply: a", "stage", "earlier write: e", "later in original plan: l"}, "No pending"},
+		{"recovered", syncer.Report{Recovered: []string{"a"}, Checked: true}, []string{"recovered: a"}, "No pending"},
+		{"stopped", syncer.Report{Failed: []string{"a"}, Skipped: []string{"b"}, Remaining: []string{"z"}, Error: "interrupted"}, []string{"write failed: a", "not attempted: b", "changed after sync: z"}, "No pending"},
 		{"git", syncer.Report{
 			Git: &syncer.Repository{Upstream: true, Ahead: 1, Behind: 2, Dirty: true},
 		}, []string{"cached", "upstream=true", "ahead=1", "behind=2", "dirty=true", "conflicted=false"}, "Checks passed"},

@@ -63,6 +63,12 @@ func printReport(stdout, stderr io.Writer, r syncer.Report) {
 	}
 	if r.Error != "" {
 		fmt.Fprintln(stderr, "chezmoi-sync:", r.Error)
+	} else if len(r.Recovered) > 0 {
+		for _, path := range r.Recovered {
+			fmt.Fprintln(stdout, "recovered:", path)
+		}
+	} else if r.Checked && len(r.Recovery) > 0 {
+		fmt.Fprintln(stdout, "Recovery checks passed. Run recover --apply with the same path to confirm.")
 	} else if len(r.Changes) == 0 {
 		fmt.Fprintln(stdout, "No pending file changes.")
 	} else if r.Checked && len(r.Applied) == 0 {
@@ -73,5 +79,23 @@ func printReport(stdout, stderr io.Writer, r syncer.Report) {
 	}
 	for _, path := range r.Applied {
 		fmt.Fprintln(stdout, "verified:", path)
+	}
+	for _, path := range r.Failed {
+		fmt.Fprintln(stdout, "write failed:", path)
+	}
+	for _, path := range r.Skipped {
+		fmt.Fprintln(stdout, "not attempted:", path)
+	}
+	for _, path := range r.Remaining {
+		fmt.Fprintln(stdout, "changed after sync:", path)
+	}
+	for _, rec := range r.Recovery {
+		fmt.Fprintf(stdout, "unfinished %s: %s (inspect with recover, staging path %q)\n", rec.Action, rec.Path, rec.Stage)
+		for _, path := range rec.Earlier {
+			fmt.Fprintln(stdout, "earlier write:", path)
+		}
+		for _, path := range rec.Later {
+			fmt.Fprintln(stdout, "later in original plan:", path)
+		}
 	}
 }

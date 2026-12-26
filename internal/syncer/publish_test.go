@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,6 +17,10 @@ func testRoot(t *testing.T, path string) *os.Root {
 	}
 	t.Cleanup(func() { root.Close() })
 	return root
+}
+
+func publish(base *os.Root, path string, data []byte, mode os.FileMode, previous string, previousMode os.FileMode) (bool, error) {
+	return publishStaged(base, path, data, mode, previous, previousMode, ".chezmoi-sync-"+rand.Text())
 }
 
 func TestPublish(t *testing.T) {
@@ -43,6 +48,13 @@ func TestPublish(t *testing.T) {
 				mode = info.Mode().Perm()
 			}
 			written, err := publish(testRoot(t, dir), path, []byte("checked"), 0o600, tc.previous, mode)
+			if tc.name == "replace" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+				if written || !errors.Is(err, errors.ErrUnsupported) {
+					t.Fatalf("expected unsupported replacement, got written=%t, err=%v", written, err)
+				}
+				expect(t, path, "before")
+				return
+			}
 			if written != tc.success || (err == nil) != tc.success {
 				t.Fatalf("written=%t, expected success=%t: %v", written, tc.success, err)
 			}
@@ -58,6 +70,36 @@ func TestPublish(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPublishPreservesExistingStage(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	stage := ".chezmoi-sync-" + rand.Text()
+	old := filepath.Join(dir, stage, "original")
+	put(t, path, "before")
+	put(t, old, "retained")
+	written, err := publishStaged(testRoot(t, dir), path, []byte("synced"), 0o600,
+		digest([]byte("before")), 0o600, stage)
+	if written || !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected stage collision, got written=%t, err=%v", written, err)
+	}
+	expect(t, path, "before")
+	expect(t, old, "retained")
+}
+
+func TestPublishPreservesCompetingSaveOnRollback(t *testing.T) {
+	dir := t.TempDir()
+	root := testRoot(t, dir)
+	old := filepath.Join(".chezmoi-sync-"+rand.Text(), "original")
+	put(t, filepath.Join(dir, old), "before")
+	put(t, filepath.Join(dir, "file"), "edited")
+	moved := displacedFile{dir: root, name: "file", original: old}
+	if err := moved.finish(false); err == nil {
+		t.Fatal("rollback did not report a competing save")
+	}
+	expect(t, filepath.Join(dir, "file"), "edited")
+	expect(t, filepath.Join(dir, old), "before")
 }
 
 func TestPublishPreservesChangedMode(t *testing.T) {

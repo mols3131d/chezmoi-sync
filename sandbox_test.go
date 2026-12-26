@@ -173,12 +173,17 @@ func (s sandbox) cli(t *testing.T, args ...string) output {
 
 // Decode the public wire format independently of syncer's Go structs.
 type report struct {
-	Changes    []struct{ Path, Action, Status string }
-	Applied    []string
-	Unverified []string
-	Checked    *bool
-	Error      string
-	Git        *struct {
+	Changes                               []struct{ Path, Action, Status string }
+	Applied                               []string
+	Unverified                            []string
+	Failed, Skipped, Remaining, Recovered []string
+	Recovery                              []struct {
+		Path, Action, Stage string
+		Earlier, Later      []string
+	}
+	Checked *bool
+	Error   string
+	Git     *struct {
 		Behind int
 		Dirty  bool
 	}

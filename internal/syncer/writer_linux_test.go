@@ -1,0 +1,144 @@
+package syncer
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+func openTestWriter(t *testing.T, path string) *os.File {
+	t.Helper()
+	editor, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { editor.Close() })
+	return editor
+}
+
+func TestPublishRefusesOpenWriter(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	put(t, path, "before")
+	editor := openTestWriter(t, path)
+	// Even a temporary rename would make the editor's file disappear.
+	watch, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(watch)
+	if _, err := unix.InotifyAddWatch(watch, path, unix.IN_MOVE_SELF|unix.IN_DELETE_SELF); err != nil {
+		t.Fatal(err)
+	}
+	written, err := publish(testRoot(t, dir), path, []byte("synced"), 0o600, digest([]byte("before")), 0o600)
+	if written || !errors.Is(err, unix.EAGAIN) {
+		t.Fatalf("expected writer conflict, got written=%t, err=%v", written, err)
+	}
+	if _, err := unix.Read(watch, make([]byte, unix.SizeofInotifyEvent)); !errors.Is(err, unix.EAGAIN) {
+		t.Fatalf("original moved or deleted, inotify read returned %v", err)
+	}
+	expect(t, path, "before")
+	if _, err := editor.WriteAt([]byte("edited"), 0); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, path, "edited")
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected staging files: %v (%v)", entries, err)
+	}
+}
+
+func TestWriterGuardAfterRead(t *testing.T) {
+	for _, change := range []string{"lease break", "chmod", "swapped file"} {
+		for _, when := range []string{"before link", "after link"} {
+			t.Run(change+"/"+when, func(t *testing.T) {
+				checkDisplacedFile(t, change, when == "after link")
+			})
+		}
+	}
+}
+
+func checkDisplacedFile(t *testing.T, change string, written bool) {
+	t.Helper()
+	dir := t.TempDir()
+	root := testRoot(t, dir)
+	put(t, filepath.Join(dir, "file"), "before")
+	put(t, filepath.Join(dir, "new"), "synced")
+	if err := root.Chmod("file", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	observer, err := root.Open("file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close()
+	guard, err := openGuardedFile(root, "file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guard.Close()
+	old := displacedFile{dir: root, guard: guard, name: "file", original: "original", mode: 0o644}
+	if err := root.Rename(old.name, old.original); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.check(); err != nil {
+		t.Fatal(err)
+	}
+	if prior, err := io.ReadAll(guard); err != nil || string(prior) != "before" {
+		t.Fatalf("reading original: %v", err)
+	}
+	if written {
+		if err := old.install("new"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "before"
+	wantMode := os.FileMode(0o644)
+	switch change {
+	case "lease break":
+		// Trigger a pending break without waiting for the guard to close.
+		if f, err := root.OpenFile(old.original, os.O_WRONLY|unix.O_NONBLOCK, 0); err == nil {
+			f.Close()
+			t.Fatal("opened guarded file for writing")
+		} else if !errors.Is(err, unix.EWOULDBLOCK) {
+			t.Fatalf("expected a pending write, got %v", err)
+		}
+	case "chmod":
+		wantMode = 0o600
+		if err := observer.Chmod(wantMode); err != nil {
+			t.Fatal(err)
+		}
+	case "swapped file":
+		if err := root.Rename(old.original, "saved"); err != nil {
+			t.Fatal(err)
+		}
+		want = "edited"
+		put(t, filepath.Join(dir, old.original), want)
+		if err := root.Chmod(old.original, wantMode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	retained := old.name
+	if written {
+		if err := old.finish(true); !errors.Is(err, errChanged) {
+			t.Fatalf("expected a conflict after linking, got %v", err)
+		}
+		expect(t, filepath.Join(dir, old.name), "synced")
+		retained = old.original
+	} else {
+		if err := old.install("new"); !errors.Is(err, errChanged) {
+			t.Fatalf("expected a conflict before linking, got %v", err)
+		}
+		if err := old.finish(false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect(t, filepath.Join(dir, retained), want)
+	if info, err := root.Stat(retained); err != nil || info.Mode().Perm() != wantMode {
+		t.Fatalf("lost original permissions, expected %o, got %v (%v)", wantMode, info, err)
+	}
+}

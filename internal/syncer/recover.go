@@ -1,0 +1,128 @@
+package syncer
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// Recovery never installs file contents, removes staged files, or infers a
+// deletion. Only repair a missing baseline for the exact checked result. A
+// manual reconciliation is also complete if chezmoi already recorded it.
+func (c Client) recover(cfg config, apply bool, result *Report) error {
+	j := cfg.journal
+	r := j.current
+	item, record, err := c.reconcile(cfg, *r)
+	if err != nil {
+		return fmt.Errorf("%q: review required: %w", r.Path, err)
+	}
+	result.Checked = true
+	if !apply {
+		return nil
+	}
+	if record {
+		if err := c.recordWrite(cfg, item, r.Expected); err != nil {
+			return err
+		}
+	}
+	// Recheck after the child exits. A lost response or a concurrent edit
+	// must leave the same operation available to inspect on the next run.
+	if _, missing, err := c.reconcile(cfg, *r); err != nil {
+		return err
+	} else if missing {
+		return errors.New("recovery could not confirm the recorded baseline")
+	}
+	if err := j.clear(); err != nil {
+		return err
+	}
+	result.Recovered = []string{r.Path}
+	result.Recovery = nil
+	return nil
+}
+
+func (c Client) reconcile(cfg config, r intent) (Change, bool, error) {
+	var item Change
+	if cfg.DestDir != r.Home || cfg.WorkingTree != r.Checkout {
+		return item, false, errors.New("sync roots differ from the interrupted operation")
+	}
+	if err := cfg.checkRoots(); err != nil {
+		return item, false, err
+	}
+	if err := r.checkStage(cfg); err != nil {
+		return item, false, err
+	}
+	files, statuses, err := c.selectedStatus(cfg, map[string]bool{r.Path: true})
+	if errors.Is(err, errUnmanaged) {
+		return item, false, c.confirmRemoval(cfg, r)
+	}
+	if err != nil {
+		return item, false, err
+	}
+	f := files[r.Path]
+	if f.SourceAbsolute != r.Source || statuses[r.Path] != "" {
+		return item, false, errors.New("source mapping or file state changed; reconcile both files first")
+	}
+	item = Change{Path: r.Path, Status: "  ", file: f}
+	if err := c.inspect(cfg, &item, entry{}, false); err != nil {
+		return item, false, err
+	}
+	if item.home == "" || item.home != item.target || !sameFileMode(item.mode, item.homeMode) {
+		return item, false, errors.New("both files and permissions must agree")
+	}
+	item.Action = r.Action
+	if _, err := c.candidate(cfg, item); err != nil {
+		return item, false, err
+	}
+	if err := c.verify(item); err != nil {
+		return item, false, err
+	}
+	// Read the baseline last, after other chezmoi commands have completed.
+	state, err := c.baselines()
+	if err != nil {
+		return item, false, err
+	}
+	base, known := state[filepath.ToSlash(f.Absolute)]
+	current := item.expected()
+	record := !known || base != current
+	if record {
+		if current != r.Expected || item.sourceMode != r.SourceMode ||
+			known != (r.Previous != nil) || (known && base != *r.Previous) {
+			return item, false, errors.New("files or baseline differ from the interrupted operation")
+		}
+	}
+	return item, record, cfg.checkRoots()
+}
+
+// A user may have deliberately finished removing the file with chezmoi.
+// Only acknowledge a completed removal. Never delete a file or a state key.
+func (c Client) confirmRemoval(cfg config, r intent) error {
+	source, err := filepath.Rel(cfg.WorkingTree, r.Source)
+	if err != nil || !filepath.IsLocal(source) {
+		return errors.New("unexpected source location")
+	}
+	for _, side := range []struct {
+		root *os.Root
+		path string
+	}{
+		{cfg.home, r.Path}, {cfg.checkout, source},
+	} {
+		if _, err := missingParents(side.root.Name(), side.path); err != nil {
+			return err
+		}
+		if _, err := side.root.Lstat(filepath.FromSlash(side.path)); !os.IsNotExist(err) {
+			if err != nil {
+				return err
+			}
+			return errors.New("unmanaged file still present")
+		}
+	}
+	state, err := c.baselines()
+	if err != nil {
+		return err
+	}
+	if _, ok := state[filepath.ToSlash(filepath.Join(cfg.DestDir, r.Path))]; ok {
+		return errors.New("unmanaged file still has a recorded baseline")
+	}
+	return cfg.checkRoots()
+}

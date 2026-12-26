@@ -1,0 +1,260 @@
+package syncer
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// Store metadata outside the source checkout. Unrelated explicit file
+// selections can still make progress while an earlier write needs review.
+const stateDir = ".chezmoi-sync"
+
+// A custom source or checkout can be the destination root itself. Never
+// introduce a lock or a recovery record into the set of managed files.
+func (c Client) checkJournalLocation(cfg config) error {
+	home, err := filepath.EvalSymlinks(cfg.DestDir)
+	if err != nil {
+		return err
+	}
+	state := filepath.Join(home, stateDir)
+	within := func(base, path string) bool {
+		rel, err := filepath.Rel(base, path)
+		return err == nil && filepath.IsLocal(rel)
+	}
+	source, err := c.sourcePath()
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{cfg.WorkingTree, cfg.SourceDir, source} {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		if within(resolved, state) || within(state, resolved) {
+			return errors.New("sync state directory overlaps the chezmoi source or checkout")
+		}
+	}
+	return nil
+}
+
+// Recovery identifies the uncertain step and its position in the original plan.
+type Recovery struct {
+	Path    string   `json:"path"`
+	Action  string   `json:"action"`
+	Stage   string   `json:"stage"`
+	Earlier []string `json:"earlier,omitempty"`
+	Later   []string `json:"later,omitempty"`
+}
+
+type intent struct {
+	Recovery
+	Version                int
+	Home, Checkout, Source string
+	Previous               *entry
+	Expected               entry
+	SourceMode             os.FileMode
+}
+
+type journal struct {
+	dir     *os.Root
+	lock    *os.File
+	name    string
+	current *intent
+}
+
+func (j *journal) close() {
+	if j.lock != nil {
+		j.lock.Close()
+	}
+	if j.dir != nil {
+		j.dir.Close()
+	}
+}
+
+func (j *journal) check(home *os.Root) error {
+	info, err := home.Lstat(stateDir)
+	if err != nil {
+		return err
+	}
+	held, err := j.dir.Stat(".")
+	if err != nil || !info.IsDir() || !os.SameFile(held, info) {
+		return errors.New("sync state directory changed")
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return errors.New("sync state directory must be private (0700)")
+	}
+	// The Windows handle denies deletion and even Lstat while held.
+	if j.lock != nil && runtime.GOOS != "windows" {
+		info, err := j.dir.Lstat("lock")
+		if err != nil {
+			return err
+		}
+		held, err := j.lock.Stat()
+		if err != nil || !info.Mode().IsRegular() || !os.SameFile(info, held) {
+			return errors.New("sync lock changed")
+		}
+	}
+	return nil
+}
+
+func openJournal(home *os.Root, write bool) (*journal, error) {
+	j := &journal{}
+	if write {
+		if err := home.Mkdir(stateDir, 0o700); err != nil && !os.IsExist(err) {
+			return nil, err
+		}
+	}
+	info, err := home.Lstat(stateDir)
+	if !write && os.IsNotExist(err) {
+		return j, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("expected a dedicated .chezmoi-sync directory")
+	}
+	j.dir, err = home.OpenRoot(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	if err = j.check(home); err == nil && write {
+		if j.lock, err = lockJournal(j.dir); err != nil {
+			err = fmt.Errorf("cannot lock sync state (another writer may still be running): %w", err)
+		} else {
+			err = j.check(home)
+		}
+	}
+	if err != nil {
+		j.close()
+		return nil, err
+	}
+	return j, nil
+}
+
+func reserved(path string) bool {
+	top, _, _ := strings.Cut(filepath.ToSlash(path), "/")
+	return strings.EqualFold(top, stateDir)
+}
+
+func (r intent) valid() bool {
+	stage := filepath.Base(r.Stage)
+	return r.Version == 1 && (r.Action == capture || r.Action == deploy) &&
+		filepath.IsLocal(r.Path) && filepath.ToSlash(filepath.Clean(r.Path)) == r.Path &&
+		!reserved(r.Path) && !strings.ContainsAny(r.Path, "\r\n") &&
+		filepath.IsLocal(r.Stage) && strings.HasPrefix(stage, ".chezmoi-sync-") &&
+		filepath.IsAbs(r.Source) && filepath.IsAbs(r.Home) && filepath.IsAbs(r.Checkout) &&
+		r.Expected.Type == "file" && len(r.Expected.ContentsSHA256) == 64
+}
+
+// Keep the records discoverable even if a displaced source no longer appears
+// in chezmoi managed. Never use a stored filename as a target for file writes.
+func (j *journal) load(selected map[string]bool, report *Report) error {
+	if j.dir == nil {
+		return nil
+	}
+	files, err := fs.ReadDir(j.dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		name := file.Name()
+		if !strings.HasPrefix(name, "run-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if !file.Type().IsRegular() {
+			return fmt.Errorf("invalid recovery record %q", name)
+		}
+		data, err := j.dir.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		var r intent
+		if json.Unmarshal(data, &r) != nil || !r.valid() {
+			return fmt.Errorf("invalid recovery record %q; inspect before syncing", name)
+		}
+		if len(selected) > 0 && !selected[r.Path] {
+			continue
+		}
+		j.name, j.current = name, &r
+		report.Recovery = append(report.Recovery, r.Recovery)
+	}
+	return nil
+}
+
+// Install the intent before any live change. An interruption while preparing
+// a new record leaves either the preceding step or no live writes to recover.
+func (j *journal) begin(cfg config, item Change, earlier, later []string) error {
+	if err := cfg.checkRoots(); err != nil {
+		return err
+	}
+	target := item.Path
+	if item.Action == capture {
+		rel, err := filepath.Rel(cfg.WorkingTree, item.file.SourceAbsolute)
+		if err != nil || !filepath.IsLocal(rel) {
+			return errors.New("source outside working tree")
+		}
+		target = rel
+	}
+	stage := filepath.Join(filepath.Dir(target), ".chezmoi-sync-"+rand.Text())
+	r := &intent{
+		Version: 1, Home: cfg.DestDir, Checkout: cfg.WorkingTree, Source: item.file.SourceAbsolute,
+		Recovery: Recovery{Path: item.Path, Action: item.Action, Stage: filepath.ToSlash(stage), Earlier: earlier, Later: later},
+		Previous: item.base, Expected: item.expected(), SourceMode: item.sourceMode,
+	}
+	if !r.valid() {
+		return errors.New("invalid sync intent")
+	}
+	return j.save(r)
+}
+
+func (j *journal) save(r *intent) error {
+	if j.name == "" {
+		j.name = "run-" + rand.Text() + ".json"
+	}
+	tmp := "tmp-" + rand.Text()
+	f, err := j.dir.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer j.dir.Remove(tmp)
+	if err = json.NewEncoder(f).Encode(r); err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if err = j.dir.Rename(tmp, j.name); err != nil {
+		return err
+	}
+	j.current = r
+	return syncDir(j.dir)
+}
+
+func (j *journal) clear() error {
+	if err := j.dir.Remove(j.name); err != nil {
+		return err
+	}
+	j.current = nil
+	return syncDir(j.dir)
+}
+
+func (r intent) checkStage(cfg config) error {
+	root := cfg.home
+	if r.Action == capture {
+		root = cfg.checkout
+	}
+	if _, err := root.Lstat(filepath.FromSlash(r.Stage)); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return fmt.Errorf("review retained files at %q before recovery", r.Stage)
+}

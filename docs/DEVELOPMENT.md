@@ -36,13 +36,15 @@ The [CLI sandbox](../sandbox_test.go) uses synthetic homes and local Git branche
 
 ### Regression tests
 
-The default suite includes all three end-to-end groups. Use these commands to isolate failures.
+The default suite includes the following regression groups. Use these commands to isolate failures.
 
 | Command | What it exercises |
 | --- | --- |
 | `go test -count=1 -run '^TestE2E$' .` | [Everyday commands](../e2e_test.go), selection, scanner errors, updates and partial failures |
 | `go test -count=1 -run '^TestSyncContracts$' .` | [Sync safeguards](../contracts_test.go) including permission changes, external commands and concurrent saves |
 | `go test -count=1 -run '^TestSyncPolicies$' .` | [Both scan paths and final verification](../policy_test.go) when later writes change template output |
+| `go test -count=1 -run '^Test(Recovery\|InterruptedWriter)$' .` | [Lost state writes, retries and a child that outlives the CLI](../recovery_test.go) |
+| `go test -count=1 -run '^Test(InterruptedReplacement\|SyncRefusesOpenWriter)$' ./internal/syncer` | [Retained originals](../internal/syncer/journal_test.go) and [open writers](../internal/syncer/writer_test.go) in both directions |
 
 For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchanged selections. When fixing a defect, reproduce it first and keep the regression case in the default suite.
 
@@ -50,9 +52,21 @@ For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchange
 
 The CLI checks a file with Betterleaks and revalidates its content digest before writing. It uses chezmoi for rendering, conflict checks, directory creation and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
 
-[File installation](../internal/syncer/publish.go) stages the checked bytes in the parent directory. An existing file moves aside for a content and mode check. A hard link publishes the new file only if the name is still available. Another writer can create the name in that interval. Keep any displaced original if restoring it would overwrite the new file. This protects against replacement saves but does not lock out programs writing through an already open file descriptor.
+[File installation](../internal/syncer/publish.go) stages the checked bytes in the parent directory. An existing file moves aside for a content and mode check. A hard link publishes the new file only if the name is still available. Another writer can create the name in that interval. Keep any displaced original if restoring it would overwrite the new file.
+
+For replacements, [Linux](../internal/syncer/writer_linux.go) takes a read lease and checks for break requests. It refuses 9p mounts and files for which a lease cannot be acquired. [Windows](../internal/syncer/writer_windows.go) opens the original without write sharing and allows renaming it. Both reject an existing ordinary writer before moving the original. Other operating systems currently refuse replacements. Use local storage and avoid concurrent editors. Remote clients, writable memory mappings and changes after the last check are outside this guarantee.
 
 After each file write, [sync](../internal/syncer/sync.go) records the file type, mode and digest using `chezmoi state set` in the same `entryState` bucket used by the planner. When upgrading chezmoi, check this format and exercise a second sync in both directions. Verify each write and repeat verification of earlier paths after later writes, including after partial failure.
+
+### Interruption and recovery
+
+The [journal](../internal/syncer/journal.go) lives under `.chezmoi-sync` in the destination root. Neither the source directory nor its Git working tree may overlap that directory. A writing command holds an exclusive lock from before planning. Child commands that can write inherit the lock so killing the parent does not free it while a state write is still in flight. Other programs, including independent chezmoi invocations, do not participate in this lock.
+
+Before each file, a flushed record replaces the preceding step of the batch. It identifies both roots, the path and direction, the staging location, earlier and later paths, the previous baseline, checked digest and modes. If a later check detects an unreliable baseline on an earlier file, that file gets its own recovery record. Records contain no file contents. Retained originals and staged files may contain private data. Keep them out of version control.
+
+An interrupted step remains visible even when the source has disappeared from the managed list or the live files now agree. [Recovery](../internal/syncer/recover.go) compares the live files, source mapping, permissions and stored baseline. With explicit confirmation it can record a missing baseline for the checked result. It accepts a manual resolution when the files agree with the current recorded state. It never deletes a staging directory or guesses whether a missing file was intentionally removed.
+
+Writes are sequential. A full sync looks for newly pending paths after a complete or partial write. An explicit selection stays scoped. The tests simulate process termination on a running OS. They do not establish power-loss durability or atomic visibility across multiple files.
 
 ## Development tools
 

@@ -11,7 +11,10 @@ import (
 	"unicode/utf8"
 )
 
-var errChanged = errors.New("file changed since planning")
+var (
+	errChanged  = errors.New("file changed since planning")
+	errBaseline = errors.New("cannot confirm the checked baseline")
+)
 
 func (c Client) sync(cfg config, write bool, result *Report) error {
 	for _, item := range result.Changes {
@@ -55,13 +58,32 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 	if !write {
 		return nil
 	}
+	paths := make([]string, len(result.Changes))
+	for i, item := range result.Changes {
+		paths[i] = item.Path
+	}
+	j := cfg.journal
+	var completed []*intent
 	var writeErr error
-	for _, item := range result.Changes {
-		if err := c.writeFile(cfg, item, result); err != nil {
+	keep := false
+	for i, item := range result.Changes {
+		err := j.begin(cfg, item, paths[:i], paths[i+1:])
+		if err == nil {
+			err = c.writeFile(cfg, item, result)
+		}
+		if err != nil {
+			keep = len(result.Unverified) > 0
+			if !keep {
+				result.Failed = []string{item.Path}
+				// A displaced original may be the only remaining copy.
+				keep = j.current != nil && j.current.checkStage(cfg) != nil
+			}
+			result.Skipped = paths[i+1:]
 			writeErr = fmt.Errorf("%q: %w; recheck status before retrying", item.Path, err)
 			break
 		}
 		result.Applied = append(result.Applied, item.Path)
+		completed = append(completed, j.current)
 	}
 
 	// A later write can change the rendering of an earlier template. Never
@@ -70,15 +92,33 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 	for i, path := range result.Applied {
 		item := result.Changes[i]
 		if i != len(result.Changes)-1 {
-			if err := c.verify(item); err != nil {
+			if err := c.verifyWrite(item); err != nil {
 				result.Unverified = append(result.Unverified, path)
 				writeErr = errors.Join(writeErr, fmt.Errorf("%q: final verification failed: %w", path, err))
+				// A changed template with a valid baseline can be planned
+				// again. A lost baseline could silently reverse direction.
+				// Protect that path independently of the last batch step.
+				if errors.Is(err, errBaseline) || errors.Is(err, errChanged) {
+					extra := journal{dir: j.dir}
+					if err := extra.save(completed[i]); err != nil {
+						writeErr = errors.Join(writeErr, fmt.Errorf("%q: saving recovery record: %w", path, err))
+					}
+					result.Recovery = append(result.Recovery, completed[i].Recovery)
+				}
 				continue
 			}
 		}
 		verified = append(verified, path)
 	}
 	result.Applied = verified
+	if j.current != nil {
+		if !keep {
+			writeErr = errors.Join(writeErr, j.clear())
+		}
+		if j.current != nil {
+			result.Recovery = append(result.Recovery, j.current.Recovery)
+		}
+	}
 	return writeErr
 }
 
@@ -189,7 +229,7 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 			return err
 		}
 		for _, parent := range parents {
-			if _, err := c.output("apply", "--include=dirs", "--recursive=false", "--error-on-conflict", "--", parent); err != nil {
+			if _, err := c.run(cfg.journal.lock, "apply", "--include=dirs", "--recursive=false", "--error-on-conflict", "--", parent); err != nil {
 				return err
 			}
 		}
@@ -207,16 +247,17 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 		root, path = cfg.checkout, item.file.SourceAbsolute
 		mode, previous, previousMode = item.sourceMode, item.target, item.sourceMode
 	}
-	written, err := publish(root, path, data, mode, previous, previousMode)
+	r := cfg.journal.current
+	written, err := publishStaged(root, path, data, mode, previous, previousMode, filepath.Base(r.Stage))
 	if written {
 		if err == nil {
 			err = cfg.checkRoots()
 		}
 		if err == nil {
-			err = c.recordWrite(item, data)
+			err = c.recordWrite(cfg, item, r.Expected)
 		}
 		if err == nil {
-			err = c.verify(item)
+			err = c.verifyWrite(item)
 		}
 		if err != nil {
 			result.Unverified = append(result.Unverified, item.Path)
@@ -227,16 +268,51 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 
 // Using apply or re-add for the live file would reread the input after
 // scanning. Record the same entryState as a normal chezmoi file write.
-func (c Client) recordWrite(item Change, data []byte) error {
-	state, err := json.Marshal(entry{Type: "file", Mode: item.mode, ContentsSHA256: digest(data)})
+func (c Client) recordWrite(cfg config, item Change, expected entry) error {
+	state, err := json.Marshal(expected)
 	if err != nil {
 		return err
 	}
-	_, err = c.output("state", "set", "--bucket=entryState", "--key="+filepath.ToSlash(item.file.Absolute), "--value="+string(state))
+	key := filepath.ToSlash(item.file.Absolute)
+	_, err = c.run(cfg.journal.lock, "state", "set", "--bucket=entryState", "--key="+key, "--value="+string(state))
 	return err
 }
 
+func (c Client) verifyWrite(item Change) error {
+	verifyErr := c.verify(item)
+	var stored entry
+	if err := c.decode(&stored, "state", "get", "--bucket=entryState", "--key="+filepath.ToSlash(item.file.Absolute)); err != nil {
+		return errors.Join(verifyErr, errBaseline, err)
+	}
+	if stored != item.expected() {
+		return errors.Join(verifyErr, errBaseline)
+	}
+	return verifyErr
+}
+
 func (c Client) verify(item Change) error {
-	_, err := c.output("verify", "--exclude=none", "--recursive=false", "--", item.file.Absolute)
-	return err
+	if _, err := c.output("verify", "--exclude=none", "--recursive=false", "--", item.file.Absolute); err != nil {
+		return err
+	}
+	// Two matching files can both have changed since inspection.
+	_, hash, err := readFile(item.file.Absolute)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(item.file.Absolute)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !sameFileMode(info.Mode().Perm(), item.mode) || hash != item.expected().ContentsSHA256 {
+		return errChanged
+	}
+	return nil
+}
+
+func (item Change) expected() entry {
+	hash := item.target
+	if item.Action == capture {
+		hash = item.home
+	}
+	return entry{Type: "file", Mode: item.mode, ContentsSHA256: hash}
 }

@@ -13,18 +13,28 @@ import (
 	"unicode/utf8"
 )
 
-// Filter before asking for status. Even a dry run of an ordinary-looking
-// modify_ file can run a script. An empty target list would evaluate everything.
-func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string]managedFile, map[string]string, error) {
-	// dump-config reports the configured source. source-path without
-	// targets resolves .chezmoiroot before loading any external entries.
+var errUnmanaged = errors.New("expected a managed home file")
+
+// dump-config reports the configured source. source-path without
+// targets resolves .chezmoiroot before loading any external entries.
+func (c Client) sourcePath() (string, error) {
 	source, err := c.output("source-path")
 	if err != nil {
-		return nil, nil, err
+		return "", err
 	}
 	root := strings.TrimRight(string(source), "\r\n")
 	if !filepath.IsAbs(root) {
-		return nil, nil, errors.New("expected an absolute chezmoi source path")
+		return "", errors.New("expected an absolute chezmoi source path")
+	}
+	return root, nil
+}
+
+// Filter before asking for status. Even a dry run of an ordinary-looking
+// modify_ file can run a script. An empty target list would evaluate everything.
+func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string]managedFile, map[string]string, error) {
+	root, err := c.sourcePath()
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := c.checkExternals(root); err != nil {
 		return nil, nil, err
@@ -33,9 +43,15 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 	if err := c.decode(&files, "managed", "--path-style=all", "--format=json", "--exclude=dirs"); err != nil {
 		return nil, nil, err
 	}
+	for path := range cfg.pending {
+		if files == nil {
+			files = make(map[string]managedFile)
+		}
+		files[path] = managedFile{Absolute: filepath.Join(cfg.DestDir, path)}
+	}
 	for path := range selected {
 		if _, ok := files[path]; !ok {
-			return nil, nil, fmt.Errorf("expected a managed home file: %q", path)
+			return nil, nil, fmt.Errorf("%w: %q", errUnmanaged, path)
 		}
 	}
 	if err := c.decode(&deferred, "managed", "--path-style=all", "--format=json", "--exclude=dirs", "--include=externals,encrypted"); err != nil {
@@ -50,6 +66,13 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 			continue
 		}
 		file := files[path]
+		if cfg.pending[path] {
+			statuses[path] = "??"
+			continue
+		}
+		if reserved(path) {
+			return nil, nil, fmt.Errorf("%q is reserved for sync state", path)
+		}
 		if !filepath.IsLocal(path) || strings.ContainsAny(path, "\r\n") ||
 			filepath.Clean(file.Absolute) != filepath.Join(cfg.DestDir, path) {
 			return nil, nil, fmt.Errorf("invalid managed path %q", path)

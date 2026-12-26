@@ -16,6 +16,8 @@ Make sure Git, chezmoi, and Betterleaks are on your `PATH`. Use a trusted chezmo
 
 Use `chezmoi-sync status` to see pending changes and `chezmoi-sync sync` to preview the sync. Add `--apply` to write changes.
 
-If a file needs review, preview individual files by path. If a sync fails, check any paths marked `written, recheck` and run `chezmoi-sync status` again. Earlier writes may have succeeded.
+Close programs writing to the files first. Replacing existing files requires Linux read leases on a local filesystem or Windows file sharing controls. Use the Linux filesystem inside WSL. Replacement on WSL's 9p Windows drives is refused.
+
+If a sync stops, earlier files may already be updated. Run `chezmoi-sync status` and inspect any unfinished path with `chezmoi-sync recover PATH`. After reviewing both files and any retained original, use `chezmoi-sync recover --apply PATH` to confirm or repair the baseline. Recovery leaves file contents untouched. Keep the private `.chezmoi-sync` directory at the destination root out of your managed files.
 
 See the [command reference](skills/chezmoi-sync-help/SKILL.md) for common tasks or run `chezmoi-sync --help` for commands and options.
