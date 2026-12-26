@@ -55,6 +55,26 @@ func TestInterruptedWriter(t *testing.T) {
 
 func TestRecovery(t *testing.T) {
 	bin := buildCLI(t)
+	t.Run("missing effective source", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, ".chezmoiroot", "src\n")
+		save(t, s.src, "src/a", "new\n")
+		s.probe(t, "fail-state").json(t, "sync", "--apply").expect(t, true, "chezmoi state")
+		for _, path := range []string{filepath.Join(s.home, "a"), filepath.Join(s.src, "src", "a"), filepath.Join(s.src, "src")} {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		status := s.json(t, "status")
+		if len(status.Recovery) != 1 || status.Recovery[0].Path != "a" {
+			t.Fatalf("missing recovery: %+v", status)
+		}
+		status.plan(t, "review a")
+		s.json(t, "recover", "a").expect(t, true, "")
+		s.json(t, "recover", "--apply", "a").expect(t, true, "")
+		s.json(t, "status").plan(t)
+		wantMissing(t, s.src, "src")
+	})
 	t.Run("masked capture", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.home, ".config/chezmoi/chezmoi.toml", "umask = 18\n")

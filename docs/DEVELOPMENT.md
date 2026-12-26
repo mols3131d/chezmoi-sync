@@ -58,6 +58,8 @@ The CLI checks a file with Betterleaks and revalidates its content digest and so
 
 If a `create_` target cannot be read as a file, chezmoi 2.75 can report success with an incomplete managed list. Before trusting a full listing, the CLI checks that every discovered `create_` entry appears or is excluded by a static rule. A different command can interpret a dynamic ignore rule differently. Selections entirely present in the list remain usable.
 
+For a full request with dynamic ignore rules, the CLI compares changes from the managed paths with an independent full status. A mismatch needs review. The CLI avoids a full status when modifiers, external directories or unfinished paths would make it unsafe. A nested rule leaves static exclusions in unrelated sibling directories intact.
+
 For a home edit, the new source mode is the old source mode restricted by chezmoi's effective umask. The journal stores that installed mode for verification and recovery. Windows compares only the read-only attribute in both steps. Linux refuses to change the original owner or group and checks for inherited POSIX ACLs on the staged file.
 
 [File installation](../internal/syncer/publish.go) stages the checked bytes in the parent directory. An existing file moves aside for a content and mode check. A hard link publishes the new file only if the name is still available. Another writer can create the name in that interval. Keep any displaced original if restoring it would overwrite the new file.
@@ -68,7 +70,9 @@ After each file write, [sync](../internal/syncer/sync.go) records the file type,
 
 ### Interruption and recovery
 
-The [journal](../internal/syncer/journal.go) lives under `.chezmoi-sync` in the destination root. Neither the source directory nor its Git working tree may overlap that directory. A writing command holds an exclusive lock from before planning. Child commands that can write inherit the lock so killing the parent does not free it while a state write is still in flight. Other programs, including independent chezmoi invocations, do not participate in this lock.
+The [journal](../internal/syncer/journal.go) lives under `.chezmoi-sync` in the destination root. Neither the source directory nor its Git working tree may overlap that directory. If a `.chezmoiroot` subdirectory is absent, the overlap check resolves its existing ancestors. An update can bring in the first file, and recovery can inspect a completed removal.
+
+A writing command holds an exclusive lock from before planning. Child commands that can write inherit the lock so killing the parent does not free it while a state write is still in flight. Other programs, including independent chezmoi invocations, do not participate in this lock.
 
 Before each file, a flushed record replaces the preceding step of the batch. It identifies both roots, the path and direction, the staging location, earlier and later paths, the previous baseline, checked digest and modes. If a later check detects an unreliable baseline on an earlier file, that file gets its own recovery record. Records contain no file contents. Retained originals and staged files may contain private data. Keep them out of version control.
 

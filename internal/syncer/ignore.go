@@ -15,14 +15,15 @@ import (
 // Dynamic rules might re-include a directory for a different command.
 type directoryIgnores struct {
 	ignore, keep []string
-	dynamic      bool
+	dynamic      []string
 }
 
 var ignoreComment = regexp.MustCompile(`(^|\s+)#.*$`)
 
 func (rules *directoryIgnores) add(source fs.FS, name string, file fs.DirEntry) error {
+	parent := targetDirectory(path.Dir(name))
 	if !file.Type().IsRegular() {
-		rules.dynamic = true
+		rules.dynamic = append(rules.dynamic, parent)
 		return nil
 	}
 	raw, err := fs.ReadFile(source, name)
@@ -30,10 +31,9 @@ func (rules *directoryIgnores) add(source fs.FS, name string, file fs.DirEntry) 
 		return err
 	}
 	if bytes.Contains(raw, []byte("{{")) || bytes.Contains(raw, []byte("chezmoi:template:")) {
-		rules.dynamic = true
+		rules.dynamic = append(rules.dynamic, parent)
 		return nil
 	}
-	parent := targetDirectory(path.Dir(name))
 	for line := range strings.Lines(string(raw)) {
 		line = strings.TrimSpace(ignoreComment.ReplaceAllString(strings.TrimSuffix(line, "\n"), ""))
 		if line == "" {
@@ -49,8 +49,16 @@ func (rules *directoryIgnores) add(source fs.FS, name string, file fs.DirEntry) 
 }
 
 func (rules directoryIgnores) matchesTarget(target string) bool {
-	if rules.dynamic || len(rules.ignore)+len(rules.keep) == 0 {
+	if len(rules.ignore)+len(rules.keep) == 0 {
 		return false
+	}
+	// A nested rule is relative to its own target directory. It cannot
+	// re-include siblings unless the directory itself contains a glob.
+	for _, parent := range rules.dynamic {
+		if parent == "." || strings.ContainsAny(parent, "*?[{\\") ||
+			target == parent || strings.HasPrefix(target, parent+"/") {
+			return false
+		}
 	}
 	// Explicit exceptions take priority regardless of line order.
 	for _, pattern := range rules.keep {
@@ -63,7 +71,7 @@ func (rules directoryIgnores) matchesTarget(target string) bool {
 			return true
 		}
 	}
-	return len(rules.ignore) == 0
+	return len(rules.ignore) == 0 && len(rules.dynamic) == 0
 }
 
 // chezmoi 2.75 matches ignore patterns against destination names, after

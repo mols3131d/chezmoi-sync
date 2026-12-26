@@ -64,6 +64,13 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 	}
 
 	statuses := make(map[string]string)
+	// A command-dependent ignore template can hide ordinary entries from
+	// managed but leave them pending in status. Only a full request may
+	// ask status for every file, and only when no modifier can run.
+	fullStatus := len(selected) == 0 && len(inventory.ignore.dynamic) > 0
+	if fullStatus && (inventory.modifiers || len(inventory.externalDirs) > 0 || len(cfg.pending) > 0) {
+		return nil, nil, errors.New("cannot confirm a full listing with dynamic ignore rules and deferred paths; select paths explicitly")
+	}
 	var targets []string
 	size := 0
 	for _, path := range slices.Sorted(maps.Keys(files)) {
@@ -97,8 +104,34 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 		targets = append(targets, file.Absolute)
 		size += len(file.Absolute) + 3
 	}
-	if err := c.readStatus(targets, statuses); err != nil {
-		return nil, nil, err
+	if len(targets) > 0 {
+		if err := c.readStatus(targets, statuses); err != nil {
+			return nil, nil, err
+		}
+	}
+	if fullStatus {
+		all := make(map[string]string)
+		if err := c.readStatus(nil, all); err != nil {
+			return nil, nil, err
+		}
+		// Any disagreement prevents automatic writes, even when a
+		// template varies with the arguments of the same command.
+		for path, status := range statuses {
+			if all[path] != status {
+				statuses[path] = "??"
+			}
+		}
+		for path, status := range all {
+			if statuses[path] != status {
+				statuses[path] = "??"
+			}
+			if files == nil {
+				files = make(map[string]managedFile)
+			}
+			if _, ok := files[path]; !ok {
+				files[path] = managedFile{Absolute: filepath.Join(cfg.DestDir, path)}
+			}
+		}
 	}
 	return files, statuses, nil
 }
@@ -106,6 +139,7 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 type sourceInventory struct {
 	creates, externalDirs map[string]bool
 	ignore                directoryIgnores
+	modifiers             bool
 }
 
 // managed --include=externals does not list ordinary files in an
@@ -160,9 +194,6 @@ func (c Client) checkInventory(home string, inventory sourceInventory, files map
 }
 
 func (c Client) readStatus(targets []string, statuses map[string]string) error {
-	if len(targets) == 0 {
-		return nil
-	}
 	args := []string{"status", "--path-style=relative", "--exclude=dirs,encrypted,externals", "--recursive=false", "--"}
 	raw, err := c.output(append(args, targets...)...)
 	if err != nil {
@@ -189,6 +220,9 @@ func (c Client) inspectSource(root string) (sourceInventory, error) {
 	source := os.DirFS(root)
 	inventory := sourceInventory{creates: make(map[string]bool), externalDirs: make(map[string]bool)}
 	err := fs.WalkDir(source, ".", func(path string, d fs.DirEntry, err error) error {
+		if path == "." && os.IsNotExist(err) {
+			return nil // An absent effective source has no managed files.
+		}
 		if err != nil {
 			return err
 		}
@@ -213,6 +247,10 @@ func (c Client) inspectSource(root string) (sourceInventory, error) {
 		}
 		if !inside && strings.HasPrefix(d.Name(), "create_") {
 			inventory.creates[filepath.Join(root, path)] = true
+			return nil
+		}
+		if !inside && strings.HasPrefix(d.Name(), "modify_") {
+			inventory.modifiers = true
 			return nil
 		}
 		// Match chezmoi's two discovery rules. A standalone manifest has

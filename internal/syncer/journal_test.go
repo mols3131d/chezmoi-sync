@@ -90,6 +90,13 @@ func TestJournalOutsideEffectiveSource(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(state, "lock")); !os.IsNotExist(err) {
 		t.Fatal("wrote a lock inside the resolved source")
 	}
+	put(t, filepath.Join(f.src, ".chezmoiroot"), "root/missing\n")
+	if _, err := f.Run(Request{Command: "sync", Apply: true}); err == nil || !strings.Contains(err.Error(), "overlap") {
+		t.Fatalf("expected overlap through existing parent of absent source: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(state, "lock")); !os.IsNotExist(err) {
+		t.Fatal("created a lock before checking the missing source")
+	}
 }
 
 // Recreate the on-disk evidence left after displacing the original or after

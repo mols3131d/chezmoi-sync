@@ -188,6 +188,21 @@ func TestE2E(t *testing.T) {
 			checkFile(t, to, "b", "second")
 		})
 	}
+	t.Run("update missing effective source", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, ".chezmoiroot", "src\n")
+		s.initGit(t)
+		s.git(t, "branch", "--track", "local", "shared")
+		save(t, s.src, "src/a", "incoming\n")
+		s.git(t, "add", "src/a")
+		s.git(t, "commit", "-m", "first managed file")
+		s.git(t, "switch", "local")
+		wantMissing(t, s.src, "src")
+		updated := s.json(t, "update")
+		updated.expect(t, false, "")
+		updated.plan(t, "apply a")
+		wantMissing(t, s.home, "a")
+	})
 	t.Run("update guards", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		s.baseline(t, "example")

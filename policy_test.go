@@ -11,6 +11,51 @@ import (
 
 func TestSyncPolicies(t *testing.T) {
 	bin := buildCLI(t)
+	t.Run("command dependent ignore", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "a", "first\n")
+		save(t, s.src, "z", "last\n")
+		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n{{ if eq .chezmoi.command \"managed\" }}z{{ end }}\n")
+		plan := s.json(t, "status")
+		result := s.json(t, "sync", "--apply")
+		wantMissing(t, s.home, "a")
+		wantMissing(t, s.home, "z")
+		plan.plan(t, "apply a", "review z")
+		result.expect(t, false, "review required")
+		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
+	})
+	t.Run("command dependent remaining", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "z.tmpl", `{{ if stat (joinPath .chezmoi.homeDir "a") }}new{{ else }}old{{ end }}`)
+		s.tool(t, "chezmoi", "apply")
+		save(t, s.src, "a", "first\n")
+		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n"+`{{ if and (eq .chezmoi.command "managed") (stat (joinPath .chezmoi.homeDir "a")) }}z{{ end }}`)
+		result := s.json(t, "sync", "--apply")
+		result.expect(t, true, "remaining", "a")
+		if !slices.Equal(result.Remaining, []string{"z"}) {
+			t.Fatalf("missing follow-up %v", result.Remaining)
+		}
+		checkFile(t, s.home, "z", "old")
+	})
+	t.Run("command dependent modifier", func(t *testing.T) {
+		requireUnix(t)
+		s := newSandbox(t, bin)
+		save(t, s.src, "a", "first\n")
+		save(t, s.src, "modify_z", "#!/bin/sh\necho ran >> \"$HOME/observed\"\ncat\n")
+		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n{{ if eq .chezmoi.command \"managed\" }}z{{ end }}\n")
+		s.json(t, "sync", "--apply").expect(t, false, "select paths explicitly")
+		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
+		wantMissing(t, s.home, "observed")
+	})
+	t.Run("sibling ignore", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "chosen", "safe\n")
+		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nbad/\n")
+		save(t, s.src, "bad/.chezmoiexternal.toml", "invalid toml")
+		save(t, s.src, "aaa/.chezmoiignore", `{{ if eq .chezmoi.os "linux" }}cache{{ end }}`)
+		s.json(t, "status", "chosen").plan(t, "apply chosen")
+		s.json(t, "sync", "--apply", "chosen").expect(t, true, "", "chosen")
+	})
 	for _, direction := range []string{"apply", "re-add"} {
 		t.Run("external directory "+direction, func(t *testing.T) {
 			s := newSandbox(t, bin)

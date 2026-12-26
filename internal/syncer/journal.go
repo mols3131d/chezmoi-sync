@@ -33,7 +33,7 @@ func (c Client) checkJournalLocation(cfg config) error {
 		return err
 	}
 	for _, path := range []string{cfg.WorkingTree, cfg.SourceDir, source} {
-		resolved, err := filepath.EvalSymlinks(path)
+		resolved, err := resolveSourceRoot(path)
 		if err != nil {
 			return err
 		}
@@ -42,6 +42,27 @@ func (c Client) checkJournalLocation(cfg config) error {
 		}
 	}
 	return nil
+}
+
+// Git does not track empty directories. A .chezmoiroot subdirectory can
+// disappear after a deletion or be introduced by the next update. Resolve
+// the existing prefix for overlap checks, but never accept a dangling link.
+func resolveSourceRoot(path string) (string, error) {
+	var suffix string
+	for {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return filepath.Join(resolved, suffix), nil
+		}
+		if !os.IsNotExist(err) || filepath.Dir(path) == path {
+			return "", err
+		}
+		if _, linkErr := os.Lstat(path); !os.IsNotExist(linkErr) {
+			return "", err
+		}
+		suffix = filepath.Join(filepath.Base(path), suffix)
+		path = filepath.Dir(path)
+	}
 }
 
 // Recovery identifies the uncertain step and its position in the original plan.

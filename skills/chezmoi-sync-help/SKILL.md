@@ -33,6 +33,7 @@ Omitting paths selects all pending changes.
 
 - `status` accepts unchanged managed files and lists only pending changes. An explicit sync rejects the selection if any named file has no change. Both commands reject invalid and unmanaged paths.
 - `??` marks an entry left for manual review, including unfinished writes, modifiers, encrypted files, external files and files inside `external_` directories. Select ordinary files explicitly. External archives and templated external manifests can trigger downloads during discovery, so they block the whole plan.
+- With dynamic ignore rules, a full status or sync can require explicit paths if the checkout also has modifiers, external directories or unfinished writes. Use `status PATH` to inspect a file and `recover PATH` to inspect an unfinished write.
 - Sync checks the full text with Betterleaks under both slash-separated paths relative to home and to the Git working tree. Resolve conflicts, unsafe directory permissions and changes to the active chezmoi configuration separately.
 - When recording a home edit, sync applies chezmoi's effective umask without widening existing source permissions. On Linux, handle files with special permissions, user extended attributes or a different replacement owner or group manually.
 - Review a blank home edit before capturing it. An ordinary source containing only whitespace tells chezmoi to remove the destination. Use the `empty_` attribute on the source if you intend to keep the file.
