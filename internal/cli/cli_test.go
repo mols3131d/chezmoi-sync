@@ -107,7 +107,9 @@ func TestPrintReport(t *testing.T) {
 			Unverified: []string{"my file"}, Error: "verify failed",
 		}, []string{"verified: first", "written, recheck: my file"}, "verified: my file"},
 		{"blocked", syncer.Report{Error: "no upstream"}, nil, "No pending"},
-		{"interrupted", syncer.Report{Recovery: []syncer.Recovery{{Path: "a", Action: "apply", Stage: "stage", Earlier: []string{"e"}, Later: []string{"l"}}}, Checked: true}, []string{"recover --apply", "unfinished apply: a", "stage", "earlier write: e", "later in original plan: l"}, "No pending"},
+		{"interrupted", syncer.Report{Recovery: []syncer.Recovery{{
+			Path: "sub/a", Action: "apply", Stage: "stage", Parents: []string{"sub"}, Earlier: []string{"e"}, Later: []string{"l"},
+		}}, Checked: true}, []string{"recover --apply", "unfinished apply: sub/a", "stage", "check parent directory: sub", "earlier write: e", "later in original plan: l"}, "No pending"},
 		{"recovered", syncer.Report{Recovered: []string{"a"}, Checked: true}, []string{"recovered: a"}, "No pending"},
 		{"stopped", syncer.Report{Failed: []string{"a"}, Skipped: []string{"b"}, Remaining: []string{"z"}, Error: "interrupted"}, []string{"write failed: a", "not attempted: b", "changed after sync: z"}, "No pending"},
 		{"git", syncer.Report{

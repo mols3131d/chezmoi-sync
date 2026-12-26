@@ -178,8 +178,8 @@ type report struct {
 	Unverified                            []string
 	Failed, Skipped, Remaining, Recovered []string
 	Recovery                              []struct {
-		Path, Action, Stage string
-		Earlier, Later      []string
+		Path, Action, Stage     string
+		Parents, Earlier, Later []string
 	}
 	Checked *bool
 	Error   string

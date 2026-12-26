@@ -127,14 +127,14 @@ func (c Client) Run(req Request) (Report, error) {
 	// An attempted write can create parents and change template output
 	// even if no file was installed.
 	if req.Apply && result.Checked {
-		err = errors.Join(err, c.refresh(cfg, len(selected) == 0, &result))
+		err = errors.Join(err, c.refresh(cfg, selected, &result))
 	}
 	return result, err
 }
 
 // Even a partial batch can invalidate a template outside the initial plan.
 // Never expand an explicit selection or write a second plan.
-func (c Client) refresh(cfg config, all bool, result *Report) error {
+func (c Client) refresh(cfg config, selected map[string]bool, result *Report) error {
 	if err := cfg.checkRoots(); err != nil {
 		return err
 	}
@@ -142,15 +142,16 @@ func (c Client) refresh(cfg config, all bool, result *Report) error {
 	if result.Git != nil {
 		result.Git, gitErr = gitStatus(cfg.WorkingTree)
 	}
-	if !all {
+	if len(selected) > 0 && len(result.Applied) == 0 {
 		return gitErr
 	}
-	_, pending, err := c.selectedStatus(cfg, nil)
+	// Reuse the same path groups as the plan. A template can depend on
+	// other arguments even when each path verifies by itself.
+	_, pending, err := c.selectedStatus(cfg, selected)
 	if err != nil {
 		return errors.Join(gitErr, fmt.Errorf("refresh after sync: %w", err))
 	}
-	// An argument-dependent template can disagree only on the final
-	// unrestricted status. A written path then belongs in unverified.
+	// A written path still pending under the original request belongs in unverified.
 	verified := result.Applied[:0]
 	var verifyErr error
 	for _, path := range result.Applied {

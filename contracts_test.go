@@ -246,6 +246,25 @@ func TestSyncContracts(t *testing.T) {
 			t.Fatalf("expected safe rejection, got %v", err)
 		}
 	})
+	t.Run("F06 parent before write", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "new/data", "data")
+		probe := s.probe(t, "early-parent")
+		r := probe.json(t, "sync", "--apply")
+		checkFile(t, s.home, "new/other", "private\n")
+		if r.Error == "" || !slices.Equal(r.Failed, []string{"new/data"}) {
+			t.Fatalf("did not stop on a concurrent creation: %+v", r)
+		}
+		wantMissing(t, s.home, "new/data")
+	})
+	t.Run("F06 shared parent", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "new/a", "first")
+		save(t, s.src, "new/sub/b", "second")
+		save(t, s.src, "new/sub/c", "third")
+		s.json(t, "sync", "--apply").expect(t, true, "", "new/a", "new/sub/b", "new/sub/c")
+		s.json(t, "status").plan(t)
+	})
 	t.Run("F06 concurrent private parent", func(t *testing.T) {
 		requireUnix(t)
 		s := newSandbox(t, bin)

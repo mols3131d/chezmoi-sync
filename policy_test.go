@@ -58,6 +58,20 @@ func TestSyncPolicies(t *testing.T) {
 		s.json(t, "status").plan(t, "review z")
 		s.json(t, "status", "z").plan(t)
 	})
+	t.Run("selected batch invalidates a written template", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "a.tmpl", `{{ if and (stat (joinPath .chezmoi.homeDir "b")) (eq .chezmoi.command "status") (hasSuffix "b" (last .chezmoi.args)) }}new{{ else }}old{{ end }}`)
+		save(t, s.src, "b", "created")
+		save(t, s.src, "unrelated.tmpl", `{{ .missing }}`)
+		result := s.json(t, "sync", "--apply", "a", "b")
+		result.expect(t, true, "final verification failed", "b")
+		if !slices.Equal(result.Unverified, []string{"a"}) || len(result.Remaining) != 0 {
+			t.Fatalf("missing selected verification result: %+v", result)
+		}
+		checkFile(t, s.home, "a", "old")
+		s.json(t, "status", "a").plan(t)
+		s.json(t, "status", "a", "b").plan(t, "review a")
+	})
 	t.Run("full status invalidates a written template", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "a.tmpl", `{{ if and (stat (joinPath .chezmoi.homeDir "b")) (eq .chezmoi.command "status") (eq (last .chezmoi.args) "--") }}new{{ else }}old{{ end }}`)
@@ -118,6 +132,19 @@ func TestSyncPolicies(t *testing.T) {
 		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
 		wantMissing(t, s.home, "observed")
 	})
+	for _, name := range []string{"external_cache/file", "modify_cache", "cache/modify_child"} {
+		t.Run("ignored special "+name, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\ncache\n")
+			save(t, s.src, name, "must never run\n")
+			save(t, s.src, "chosen.tmpl", `{{ "unchanged" }}`)
+			s.tool(t, "chezmoi", "apply")
+			save(t, s.src, "plain", "pending\n")
+			s.json(t, "status").plan(t, "apply plain")
+			s.json(t, "sync", "--apply").expect(t, true, "", "plain")
+			s.json(t, "status").plan(t)
+		})
+	}
 	t.Run("sibling ignore", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "chosen", "safe\n")
@@ -165,6 +192,20 @@ func TestSyncPolicies(t *testing.T) {
 		s.json(t, "sync", "--apply").expect(t, true, "", "external_pkg/file")
 		checkFile(t, s.home, "external_pkg/file", "safe\n")
 	})
+	for _, dir := range []string{".config", "extra"} {
+		t.Run("config directory as file "+dir, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			s.env = append(s.env, "XDG_CONFIG_DIRS="+filepath.Join(s.home, "extra"))
+			if err := os.MkdirAll(filepath.Join(s.home, dir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			save(t, s.src, strings.Replace(dir, ".", "dot_", 1)+"/chezmoi", "data\n")
+			s.json(t, "sync", "--dry-run").expect(t, false, "review required for changes to the chezmoi config")
+			s.json(t, "sync", "--apply").expect(t, false, "review required for changes to the chezmoi config")
+			wantMissing(t, s.home, dir+"/chezmoi")
+			s.json(t, "status").plan(t, "apply "+dir+"/chezmoi")
+		})
+	}
 	t.Run("config path as parent", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "dot_config/chezmoi/chezmoi.toml/file", "data\n")

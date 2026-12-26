@@ -91,6 +91,9 @@ func printReport(stdout, stderr io.Writer, r syncer.Report) {
 	}
 	for _, rec := range r.Recovery {
 		fmt.Fprintf(stdout, "unfinished %s: %s (inspect with recover, staging path %q)\n", rec.Action, rec.Path, rec.Stage)
+		for _, path := range rec.Parents {
+			fmt.Fprintln(stdout, "check parent directory:", path)
+		}
 		for _, path := range rec.Earlier {
 			fmt.Fprintln(stdout, "earlier write:", path)
 		}

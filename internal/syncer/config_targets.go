@@ -28,17 +28,17 @@ func (c Client) checkConfigTargets(items []Change) error {
 			return errors.New("cannot resolve the active chezmoi configuration")
 		}
 	}
+	searchDirs, err := configSearchDirs(active)
+	if err != nil {
+		return err
+	}
 	for _, item := range items {
 		path := item.writeTarget()
 		match := strings.EqualFold(filepath.Clean(path), filepath.Clean(active))
-		if item.Action == deploy {
-			// Creating a directory with a config filename also changes
-			// discovery and can prevent every subsequent command.
-			for p := filepath.Clean(path); !match && p != filepath.Dir(p); p = filepath.Dir(p) {
-				match, err = canActivateConfig(active, p)
-				if err != nil {
-					return err
-				}
+		if !match && item.Action == deploy {
+			match, err = changesConfigSearch(path, searchDirs)
+			if err != nil {
+				return err
 			}
 		}
 		if !match && configInfo != nil {
@@ -58,20 +58,35 @@ func (c Client) checkConfigTargets(items []Change) error {
 // A previously absent file can change the config on the next invocation.
 // Check the active directory and chezmoi's XDG search locations, including
 // aliases, without treating every directory named "chezmoi" as a config root.
-func canActivateConfig(active, path string) (bool, error) {
-	switch strings.ToLower(filepath.Base(path)) {
-	case "chezmoi.json", "chezmoi.jsonc", "chezmoi.yaml", "chezmoi.yml", "chezmoi.toml":
-	default:
-		return false, nil
+func changesConfigSearch(path string, dirs []string) (bool, error) {
+	for _, dir := range dirs {
+		// A regular file at any required directory blocks future
+		// discovery, including status and recovery.
+		for p := dir; p != filepath.Dir(p); p = filepath.Dir(p) {
+			if strings.EqualFold(filepath.Base(path), filepath.Base(p)) {
+				if match, err := sameConfigDir(path, p); match || err != nil {
+					return match, err
+				}
+			}
+		}
+		// A directory with a config filename can also break discovery.
+		for p := filepath.Clean(path); p != filepath.Dir(p); p = filepath.Dir(p) {
+			switch strings.ToLower(filepath.Base(p)) {
+			case "chezmoi.json", "chezmoi.jsonc", "chezmoi.yaml", "chezmoi.yml", "chezmoi.toml":
+				if match, err := sameConfigDir(filepath.Dir(p), dir); match || err != nil {
+					return match, err
+				}
+			}
+		}
 	}
+	return false, nil
+}
 
-	dir := filepath.Dir(path)
-	if match, err := sameConfigDir(dir, filepath.Dir(active)); match || err != nil {
-		return match, err
-	}
+func configSearchDirs(active string) ([]string, error) {
+	dirs := []string{filepath.Dir(active)}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	configHome := os.Getenv("XDG_CONFIG_HOME")
 	if configHome == "" {
@@ -88,13 +103,11 @@ func canActivateConfig(active, path string) (bool, error) {
 		}
 		root, err := filepath.Abs(base)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		if match, err := sameConfigDir(dir, filepath.Join(root, "chezmoi")); match || err != nil {
-			return match, err
-		}
+		dirs = append(dirs, filepath.Join(root, "chezmoi"))
 	}
-	return false, nil
+	return dirs, nil
 }
 
 // Compare existing ancestors when a matching suffix has yet to be created.

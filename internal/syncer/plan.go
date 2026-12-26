@@ -85,6 +85,13 @@ func (c Client) plan(cfg config, selected map[string]bool, requireChanges bool) 
 	if err != nil {
 		return nil, err
 	}
+	if requireChanges && cfg.journal != nil {
+		for parent, path := range cfg.journal.sharedParents {
+			if state[filepath.ToSlash(filepath.Join(cfg.DestDir, parent))].Type != "dir" {
+				return nil, fmt.Errorf("unfinished parent %q; recover %q before writing under it", parent, path)
+			}
+		}
+	}
 	changes := make([]Change, 0, len(statuses))
 	for _, path := range slices.Sorted(maps.Keys(statuses)) {
 		file, managed := files[path]

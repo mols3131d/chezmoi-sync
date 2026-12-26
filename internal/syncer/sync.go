@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
 var (
-	errChanged  = errors.New("file changed since planning")
-	errBaseline = errors.New("cannot confirm the checked baseline")
+	errChanged        = errors.New("file changed since planning")
+	errBaseline       = errors.New("cannot confirm the checked baseline")
+	errParentBaseline = errors.New("cannot confirm the new parent directory baseline")
 )
 
 func (c Client) sync(cfg config, write bool, result *Report) error {
@@ -52,6 +55,7 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 		paths[i] = item.Path
 	}
 	j := cfg.journal
+	cfg.created = make(map[string]os.FileInfo)
 	var completed []*intent
 	var writeErr error
 	keep := false
@@ -65,7 +69,7 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 			if !keep {
 				result.Failed = []string{item.Path}
 				// A displaced original may be the only remaining copy.
-				keep = j.current != nil && j.current.checkStage(cfg) != nil
+				keep = errors.Is(err, errParentBaseline) || (j.current != nil && j.current.checkStage(cfg) != nil)
 			}
 			result.Skipped = paths[i+1:]
 			writeErr = fmt.Errorf("%q: %w; recheck status before retrying", item.Path, err)
@@ -85,6 +89,16 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 		var verifyErr error
 		if i != len(result.Changes)-1 {
 			verifyErr = c.verifyWrite(item, record.SourceMode)
+		}
+		for _, parent := range record.Parents {
+			path := filepath.Join(cfg.DestDir, parent)
+			before := cfg.created[path]
+			now, err := cfg.home.Lstat(filepath.FromSlash(parent))
+			if err != nil || before == nil || !os.SameFile(before, now) || before.Mode() != now.Mode() {
+				verifyErr = errors.Join(verifyErr, fmt.Errorf("parent %q: %w", parent, errChanged))
+				continue
+			}
+			verifyErr = errors.Join(verifyErr, c.checkBaseline(path, directoryState(now)))
 		}
 		if verifyErr != nil {
 			result.Unverified = append(result.Unverified, path)
@@ -165,7 +179,7 @@ func (c Client) candidate(cfg config, item Change) ([]byte, error) {
 			return nil, errors.New("source changed or needs manual editing")
 		}
 		target = local
-	} else if err := checkParents(cfg.DestDir, item, entries); err != nil {
+	} else if err := checkParents(cfg, item, entries); err != nil {
 		return nil, err
 	}
 	if !utf8.Valid(target) || bytes.IndexByte(target, 0) >= 0 {
@@ -186,22 +200,27 @@ func (c Client) matchRendering(item Change, target []byte) (map[string]targetEnt
 	return entries, nil
 }
 
-func checkParents(root string, item Change, entries map[string]targetEntry) error {
+func checkParents(cfg config, item Change, entries map[string]targetEntry) error {
 	for dir := filepath.Dir(item.Path); dir != "."; dir = filepath.Dir(dir) {
 		parent := entries[filepath.ToSlash(dir)]
 		if parent.Type != "dir" {
 			return fmt.Errorf("unknown parent %q; review required", dir)
 		}
-		path := filepath.Join(root, dir)
+		path := filepath.Join(cfg.DestDir, dir)
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
-			if mode, ok := item.missing[path]; !ok || mode != parent.Perm {
+			if mode, ok := item.missing[path]; !ok || mode != parent.Perm || cfg.created[path] != nil {
 				return fmt.Errorf("parent %q: %w", dir, errChanged)
 			}
 			continue // apply --dry-run checks for a deleted directory conflict.
 		}
 		if err != nil {
 			return err
+		}
+		if _, missing := item.missing[path]; missing {
+			if created := cfg.created[path]; created == nil || !os.SameFile(created, info) || created.Mode() != info.Mode() {
+				return fmt.Errorf("parent %q: %w", dir, errChanged)
+			}
 		}
 		if !info.IsDir() || !sameFileMode(info.Mode().Perm()&parent.Perm, info.Mode().Perm()) {
 			return fmt.Errorf("unsafe parent permissions for %q; review required", dir)
@@ -238,12 +257,24 @@ func (c Client) createParent(cfg config, item Change, parent string) error {
 	}
 	info, err := dir.Lstat(name)
 	if err != nil {
-		return err
+		return errors.Join(errParentBaseline, err)
 	}
 	if !info.IsDir() || !sameFileMode(info.Mode().Perm()&perm, info.Mode().Perm()) {
-		return fmt.Errorf("unexpected parent permissions: %w", errChanged)
+		return fmt.Errorf("unexpected parent permissions: %w", errParentBaseline)
 	}
-	return c.recordWrite(cfg, parent, entry{Type: "dir", Mode: os.ModeDir | info.Mode().Perm()})
+	state := directoryState(info)
+	if err := c.recordWrite(cfg, parent, state); err != nil {
+		return errors.Join(errParentBaseline, err)
+	}
+	if err := c.checkBaseline(parent, state); err != nil {
+		return errors.Join(errParentBaseline, err)
+	}
+	cfg.created[parent] = info
+	return nil
+}
+
+func directoryState(info os.FileInfo) entry {
+	return entry{Type: "dir", Mode: os.ModeDir | info.Mode().Perm()}
 }
 
 func (c Client) writeFile(cfg config, item Change, result *Report) error {
@@ -251,11 +282,11 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 		return err
 	}
 	if item.Action == deploy {
-		parents, err := missingParents(cfg.DestDir, item.Path)
-		if err != nil {
-			return err
-		}
-		for _, parent := range parents {
+		// Reuse only parents created by an earlier step in this batch.
+		for _, parent := range slices.Sorted(maps.Keys(item.missing)) {
+			if cfg.created[parent] != nil {
+				continue
+			}
 			if err := c.createParent(cfg, item, parent); err != nil {
 				return err
 			}
@@ -326,14 +357,18 @@ func (c Client) verifyWrite(item Change, sourceMode os.FileMode) error {
 			verifyErr = errors.Join(verifyErr, fmt.Errorf("source mode: %w", errChanged))
 		}
 	}
+	return errors.Join(verifyErr, c.checkBaseline(item.file.Absolute, item.expected()))
+}
+
+func (c Client) checkBaseline(path string, expected entry) error {
 	var stored entry
-	if err := c.decode(&stored, "state", "get", "--bucket=entryState", "--key="+filepath.ToSlash(item.file.Absolute)); err != nil {
-		return errors.Join(verifyErr, errBaseline, err)
+	if err := c.decode(&stored, "state", "get", "--bucket=entryState", "--key="+filepath.ToSlash(path)); err != nil {
+		return errors.Join(errBaseline, err)
 	}
-	if stored != item.expected() {
-		return errors.Join(verifyErr, errBaseline)
+	if stored != expected {
+		return errBaseline
 	}
-	return verifyErr
+	return nil
 }
 
 func (c Client) verify(item Change) error {

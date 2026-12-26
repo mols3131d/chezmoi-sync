@@ -67,12 +67,9 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 	// Managed and targeted status can both omit changes. Templates can
 	// depend on the command or its arguments, including in removal rules.
 	// Never issue a blanket status for a selection or a deferred writer.
-	fullStatus := len(selected) == 0
-	if fullStatus && (inventory.modifiers || len(inventory.externalDirs) > 0 || len(cfg.pending) > 0) {
-		if len(inventory.ignore.dynamic) > 0 || inventory.removals {
-			return nil, nil, errors.New("cannot confirm a full listing with ignore or removal rules and deferred paths; select paths explicitly")
-		}
-		fullStatus = false
+	fullStatus := len(selected) == 0 && c.canReadFullStatus(cfg, inventory, files)
+	if len(selected) == 0 && !fullStatus && (len(inventory.ignore.dynamic) > 0 || inventory.removals) {
+		return nil, nil, errors.New("cannot confirm a full listing with ignore or removal rules and deferred paths; select paths explicitly")
 	}
 	var targets []string
 	size := 0
@@ -92,9 +89,8 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 			filepath.Clean(file.Absolute) != filepath.Join(cfg.DestDir, path) {
 			return nil, nil, fmt.Errorf("invalid managed path %q", path)
 		}
-		if _, skip := deferred[path]; skip || inventory.external(file.SourceAbsolute) ||
-			(len(selected) == 0 && !fullStatus && strings.HasSuffix(file.SourceAbsolute, ".tmpl")) ||
-			strings.HasPrefix(filepath.Base(file.SourceAbsolute), "modify_") {
+		if _, skip := deferred[path]; skip || inventory.special(file.SourceAbsolute) ||
+			(len(selected) == 0 && !fullStatus && strings.HasSuffix(file.SourceAbsolute, ".tmpl")) {
 			statuses[path] = "??"
 			continue
 		}
@@ -143,14 +139,43 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 type sourceInventory struct {
 	creates, externalDirs map[string]bool
 	ignore                directoryIgnores
-	modifiers, removals   bool
+	modifiers             []string
+	removals              bool
+}
+
+// A static exclusion can make a special entry irrelevant. A visible
+// modifier or external checkout always takes precedence over that inference.
+func (c Client) canReadFullStatus(cfg config, inventory sourceInventory, files map[string]managedFile) bool {
+	if len(cfg.pending) > 0 {
+		return false
+	}
+	for _, file := range files {
+		if inventory.special(file.SourceAbsolute) {
+			return false
+		}
+	}
+	for _, active := range inventory.externalDirs {
+		if active {
+			return false
+		}
+	}
+	for _, source := range inventory.modifiers {
+		target, err := c.relativeTarget(cfg.DestDir, source)
+		if err != nil || !inventory.ignore.matchesTarget(target) {
+			return false
+		}
+	}
+	return true
 }
 
 // managed --include=externals does not list ordinary files in an
 // external_ directory. Their source tree can be a separate checkout.
-func (s sourceInventory) external(source string) bool {
+func (s sourceInventory) special(source string) bool {
+	if strings.HasPrefix(filepath.Base(source), "modify_") {
+		return true
+	}
 	for dir := filepath.Dir(source); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if s.externalDirs[dir] {
+		if _, external := s.externalDirs[dir]; external {
 			return true
 		}
 	}
@@ -182,19 +207,27 @@ func (c Client) checkInventory(home string, inventory sourceInventory, files map
 	// A template can change its answer between managed and ignored.
 	// Only a static rule establishes why a create_ entry is absent.
 	for _, source := range slices.Sorted(maps.Keys(creates)) {
-		target, err := c.output("target-path", "--", source)
+		rel, err := c.relativeTarget(home, source)
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(home, strings.TrimRight(string(target), "\r\n"))
-		if err != nil || !filepath.IsLocal(rel) {
-			return errors.New("unexpected create target")
-		}
-		if !inventory.ignore.matchesTarget(filepath.ToSlash(rel)) {
+		if !inventory.ignore.matchesTarget(rel) {
 			return fmt.Errorf("incomplete managed file list; check the create target %q", rel)
 		}
 	}
 	return nil
+}
+
+func (c Client) relativeTarget(home, source string) (string, error) {
+	target, err := c.output("target-path", "--", source)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(home, strings.TrimRight(string(target), "\r\n"))
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", errors.New("unexpected target outside home")
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 func (c Client) readStatus(targets []string, statuses map[string]string) error {
@@ -239,7 +272,7 @@ func (c Client) inspectSource(root string) (sourceInventory, error) {
 				return fs.SkipDir
 			case !inside && strings.HasPrefix(strings.TrimPrefix(d.Name(), "remove_"), "external_"):
 				// Under external_ directories chezmoi treats names literally.
-				inventory.externalDirs[filepath.Join(root, path)] = true
+				inventory.externalDirs[filepath.Join(root, path)] = !inventory.ignore.matchesTarget(targetDirectory(path))
 				return fs.SkipDir
 			case !inside && inventory.ignore.matchesTarget(targetDirectory(path)):
 				return fs.SkipDir
@@ -258,7 +291,7 @@ func (c Client) inspectSource(root string) (sourceInventory, error) {
 			return nil
 		}
 		if !inside && strings.HasPrefix(d.Name(), "modify_") {
-			inventory.modifiers = true
+			inventory.modifiers = append(inventory.modifiers, filepath.Join(root, path))
 			return nil
 		}
 		// Match chezmoi's two discovery rules. A standalone manifest has

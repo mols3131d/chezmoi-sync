@@ -153,7 +153,8 @@ func intercept(real string, args []string) int {
 		}
 		record("remapped")
 	}
-	if mode == "create-parent" && command == "source-path" && slices.Contains(args, "--") {
+	if (mode == "create-parent" && command == "source-path" && slices.Contains(args, "--")) ||
+		(mode == "early-parent" && command == "apply" && slices.Contains(args, "--dry-run")) {
 		parent := filepath.Dir(args[len(args)-1])
 		if err := os.Mkdir(parent, 0o700); err == nil {
 			if err := os.WriteFile(filepath.Join(parent, "other"), []byte("private\n"), 0o600); err != nil {

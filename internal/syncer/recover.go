@@ -91,6 +91,9 @@ func (c Client) reconcile(cfg config, r intent) (Change, bool, error) {
 	if err != nil {
 		return item, false, err
 	}
+	if err := r.checkParentState(cfg, state, false); err != nil {
+		return item, false, err
+	}
 	base, known := state[filepath.ToSlash(f.Absolute)]
 	current := item.expected()
 	record := !known || base != current
@@ -101,6 +104,25 @@ func (c Client) reconcile(cfg config, r intent) (Change, bool, error) {
 		}
 	}
 	return item, record, cfg.checkRoots()
+}
+
+// A manually reconciled file alone cannot protect a subsequent deletion
+// of its directory. Check any parents that the interrupted step could create.
+func (r intent) checkParentState(cfg config, state map[string]entry, removed bool) error {
+	for _, parent := range r.Parents {
+		info, err := cfg.home.Lstat(filepath.FromSlash(parent))
+		if removed && os.IsNotExist(err) {
+			continue // Valid only for a completed manual removal.
+		}
+		if err != nil {
+			return err
+		}
+		base := state[filepath.ToSlash(filepath.Join(cfg.DestDir, parent))]
+		if !info.IsDir() || base.Type != "dir" || !sameFileMode(info.Mode(), base.Mode) {
+			return fmt.Errorf("confirm parent %q and its directory baseline with chezmoi", parent)
+		}
+	}
+	return nil
 }
 
 // A user may have deliberately finished removing the file with chezmoi.
@@ -132,6 +154,9 @@ func (c Client) confirmRemoval(cfg config, r intent) error {
 	}
 	if _, ok := state[filepath.ToSlash(filepath.Join(cfg.DestDir, r.Path))]; ok {
 		return errors.New("unmanaged file still has a recorded baseline")
+	}
+	if err := r.checkParentState(cfg, state, true); err != nil {
+		return err
 	}
 	return cfg.checkRoots()
 }

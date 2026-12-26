@@ -70,6 +70,7 @@ type Recovery struct {
 	Path    string   `json:"path"`
 	Action  string   `json:"action"`
 	Stage   string   `json:"stage"`
+	Parents []string `json:"parents,omitempty"`
 	Earlier []string `json:"earlier,omitempty"`
 	Later   []string `json:"later,omitempty"`
 }
@@ -85,9 +86,10 @@ type intent struct {
 }
 
 type journal struct {
-	dir     *os.Root
-	lock    *os.File
-	current *intent
+	dir           *os.Root
+	lock          *os.File
+	current       *intent
+	sharedParents map[string]string
 }
 
 func (j *journal) close() {
@@ -167,6 +169,11 @@ func reserved(path string) bool {
 
 func (r intent) valid() bool {
 	stage := filepath.Base(r.Stage)
+	for _, parent := range r.Parents {
+		if r.Action != deploy || parent == "" || !strings.HasPrefix(r.Path, parent+"/") {
+			return false
+		}
+	}
 	return r.Version == 1 && (r.Action == capture || r.Action == deploy) &&
 		filepath.IsLocal(r.Path) && filepath.ToSlash(filepath.Clean(r.Path)) == r.Path &&
 		!reserved(r.Path) && !strings.ContainsAny(r.Path, "\r\n") &&
@@ -202,6 +209,19 @@ func (j *journal) load(selected map[string]bool, report *Report) error {
 			return fmt.Errorf("invalid recovery record %q; inspect before syncing", name)
 		}
 		if len(selected) > 0 && !selected[r.Path] {
+			// Another selected file may depend on an interrupted directory
+			// creation. The plan can check its baseline without rendering
+			// the unfinished file or changing the selection.
+			for _, parent := range r.Parents {
+				for path := range selected {
+					if strings.HasPrefix(path, parent+"/") {
+						if j.sharedParents == nil {
+							j.sharedParents = make(map[string]string)
+						}
+						j.sharedParents[parent] = r.Path
+					}
+				}
+			}
 			continue
 		}
 		r.name, j.current = name, &r
@@ -234,6 +254,13 @@ func (j *journal) begin(cfg config, item Change, earlier, later []string) error 
 		// Keep stricter source permissions and apply chezmoi's effective
 		// umask to the replacement. Recovery needs the installed mode.
 		r.SourceMode &^= cfg.Umask.Perm()
+	} else {
+		for p := filepath.Dir(item.Path); p != "."; p = filepath.Dir(p) {
+			path := filepath.Join(cfg.DestDir, p)
+			if _, needed := item.missing[path]; needed && cfg.created[path] == nil {
+				r.Parents = append(r.Parents, filepath.ToSlash(p))
+			}
+		}
 	}
 	if !r.valid() {
 		return errors.New("invalid sync intent")

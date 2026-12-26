@@ -55,6 +55,37 @@ func TestInterruptedWriter(t *testing.T) {
 
 func TestRecovery(t *testing.T) {
 	bin := buildCLI(t)
+	t.Run("parent baseline failure", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "new/private_item", "checked\n")
+		result := s.probe(t, "fail-state").json(t, "sync", "--apply")
+		result.expect(t, true, "chezmoi state")
+		wantMissing(t, s.home, "new/item")
+		if !slices.Equal(result.Failed, []string{"new/item"}) || len(result.Recovery) != 1 ||
+			!slices.Equal(result.Recovery[0].Parents, []string{"new"}) {
+			t.Fatalf("missing parent recovery record: %+v", result)
+		}
+		s.json(t, "sync", "--apply", "new/item").expect(t, false, "recover")
+		s.json(t, "status").plan(t, "review new/item")
+		s.json(t, "recover", "--apply", "new/item").expect(t, false, "review")
+		save(t, s.src, "new/other", "sibling\n")
+		save(t, s.src, "unrelated", "separate\n")
+		s.json(t, "sync", "--apply", "unrelated").expect(t, true, "", "unrelated")
+		s.json(t, "sync", "--apply", "new/other").expect(t, false, "recover")
+		wantMissing(t, s.home, "new/other")
+		save(t, s.home, "new/item", "checked\n")
+		s.json(t, "recover", "--apply", "new/item").expect(t, false, "parent")
+		// Manually reconcile the planned file and its parent with chezmoi.
+		s.tool(t, "chezmoi", "apply", "--parent-dirs", "--", filepath.Join(s.home, "new", "item"))
+		s.json(t, "recover", "--apply", "new/item").expect(t, true, "")
+		s.json(t, "sync", "--apply", "new/other").expect(t, true, "", "new/other")
+		if err := os.Rename(filepath.Join(s.home, "new"), filepath.Join(s.root, "removed")); err != nil {
+			t.Fatal(err)
+		}
+		save(t, s.src, "new/added", "later\n")
+		s.json(t, "sync", "--apply", "new/added").expect(t, false, "chezmoi apply")
+		wantMissing(t, s.home, "new")
+	})
 	t.Run("journal becomes read only", func(t *testing.T) {
 		requireUnix(t)
 		if os.Geteuid() == 0 {

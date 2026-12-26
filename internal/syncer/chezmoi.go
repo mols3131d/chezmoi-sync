@@ -76,6 +76,7 @@ type config struct {
 	home, checkout *os.Root
 	journal        *journal
 	pending        map[string]bool
+	created        map[string]os.FileInfo
 }
 
 func (cfg *config) openRoots() error {
