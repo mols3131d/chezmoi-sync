@@ -48,11 +48,10 @@ func (rules *directoryIgnores) add(source fs.FS, name string, file fs.DirEntry) 
 	return nil
 }
 
-func (rules directoryIgnores) matches(dir string) bool {
+func (rules directoryIgnores) matchesTarget(target string) bool {
 	if rules.dynamic || len(rules.ignore)+len(rules.keep) == 0 {
 		return false
 	}
-	target := targetDirectory(dir)
 	// Explicit exceptions take priority regardless of line order.
 	for _, pattern := range rules.keep {
 		if match, err := doublestar.Match(pattern, target); err != nil || match {

@@ -31,10 +31,14 @@ func (c Client) checkConfigTargets(items []Change) error {
 	for _, item := range items {
 		path := item.writeTarget()
 		match := strings.EqualFold(filepath.Clean(path), filepath.Clean(active))
-		if !match && item.Action == deploy {
-			match, err = canActivateConfig(active, path)
-			if err != nil {
-				return err
+		if item.Action == deploy {
+			// Creating a directory with a config filename also changes
+			// discovery and can prevent every subsequent command.
+			for p := filepath.Clean(path); !match && p != filepath.Dir(p); p = filepath.Dir(p) {
+				match, err = canActivateConfig(active, p)
+				if err != nil {
+					return err
+				}
 			}
 		}
 		if !match && configInfo != nil {

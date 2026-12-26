@@ -37,7 +37,7 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 	if err != nil {
 		return nil, nil, err
 	}
-	creates, err := c.inspectSource(root)
+	inventory, err := c.inspectSource(root)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -45,7 +45,7 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 	if err := c.decode(&files, "managed", "--path-style=all", "--format=json", "--exclude=dirs"); err != nil {
 		return nil, nil, err
 	}
-	if err := c.checkInventory(cfg.DestDir, creates, files, selected); err != nil {
+	if err := c.checkInventory(cfg.DestDir, inventory, files, selected); err != nil {
 		return nil, nil, err
 	}
 	for path := range cfg.pending {
@@ -82,7 +82,8 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 			filepath.Clean(file.Absolute) != filepath.Join(cfg.DestDir, path) {
 			return nil, nil, fmt.Errorf("invalid managed path %q", path)
 		}
-		if _, skip := deferred[path]; skip || strings.HasPrefix(filepath.Base(file.SourceAbsolute), "modify_") {
+		if _, skip := deferred[path]; skip || inventory.external(file.SourceAbsolute) ||
+			strings.HasPrefix(filepath.Base(file.SourceAbsolute), "modify_") {
 			statuses[path] = "??"
 			continue
 		}
@@ -102,10 +103,27 @@ func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string
 	return files, statuses, nil
 }
 
+type sourceInventory struct {
+	creates, externalDirs map[string]bool
+	ignore                directoryIgnores
+}
+
+// managed --include=externals does not list ordinary files in an
+// external_ directory. Their source tree can be a separate checkout.
+func (s sourceInventory) external(source string) bool {
+	for dir := filepath.Dir(source); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if s.externalDirs[dir] {
+			return true
+		}
+	}
+	return false
+}
+
 // chezmoi 2.75 managed silently returns a prefix of the inventory if
 // create_ cannot read its destination. Verify that every create_ source
 // was visited or explicitly ignored before trusting a complete listing.
-func (c Client) checkInventory(home string, creates map[string]bool, files map[string]managedFile, selected map[string]bool) error {
+func (c Client) checkInventory(home string, inventory sourceInventory, files map[string]managedFile, selected map[string]bool) error {
+	creates := inventory.creates
 	if len(creates) == 0 {
 		return nil
 	}
@@ -123,17 +141,8 @@ func (c Client) checkInventory(home string, creates map[string]bool, files map[s
 	for _, file := range files {
 		delete(creates, filepath.Clean(file.SourceAbsolute))
 	}
-	if len(creates) == 0 {
-		return nil
-	}
-	raw, err := c.output("ignored", "--nul-path-separator")
-	if err != nil {
-		return err
-	}
-	ignored := make(map[string]bool)
-	for name := range strings.SplitSeq(string(raw), "\x00") {
-		ignored[filepath.FromSlash(name)] = true
-	}
+	// A template can change its answer between managed and ignored.
+	// Only a static rule establishes why a create_ entry is absent.
 	for _, source := range slices.Sorted(maps.Keys(creates)) {
 		target, err := c.output("target-path", "--", source)
 		if err != nil {
@@ -143,11 +152,7 @@ func (c Client) checkInventory(home string, creates map[string]bool, files map[s
 		if err != nil || !filepath.IsLocal(rel) {
 			return errors.New("unexpected create target")
 		}
-		path := rel
-		for path != "." && !ignored[path] {
-			path = filepath.Dir(path)
-		}
-		if path == "." {
+		if !inventory.ignore.matchesTarget(filepath.ToSlash(rel)) {
 			return fmt.Errorf("incomplete managed file list; check the create target %q", rel)
 		}
 	}
@@ -180,10 +185,9 @@ func (c Client) readStatus(targets []string, statuses map[string]string) error {
 // chezmoi loads archives while discovering managed entries, even with
 // --exclude=externals and --refresh-externals=never. Check static manifests
 // before discovery, using chezmoi's format readers without rendering the file.
-func (c Client) inspectSource(root string) (map[string]bool, error) {
+func (c Client) inspectSource(root string) (sourceInventory, error) {
 	source := os.DirFS(root)
-	creates := make(map[string]bool)
-	var ignore directoryIgnores
+	inventory := sourceInventory{creates: make(map[string]bool), externalDirs: make(map[string]bool)}
 	err := fs.WalkDir(source, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -197,17 +201,18 @@ func (c Client) inspectSource(root string) (map[string]bool, error) {
 				return fs.SkipDir
 			case !inside && strings.HasPrefix(strings.TrimPrefix(d.Name(), "remove_"), "external_"):
 				// Under external_ directories chezmoi treats names literally.
+				inventory.externalDirs[filepath.Join(root, path)] = true
 				return fs.SkipDir
-			case !inside && ignore.matches(path):
+			case !inside && inventory.ignore.matchesTarget(targetDirectory(path)):
 				return fs.SkipDir
 			}
 			return nil
 		}
 		if !inside && (d.Name() == ".chezmoiignore" || d.Name() == ".chezmoiignore.tmpl") {
-			return ignore.add(source, path, d)
+			return inventory.ignore.add(source, path, d)
 		}
 		if !inside && strings.HasPrefix(d.Name(), "create_") {
-			creates[filepath.Join(root, path)] = true
+			inventory.creates[filepath.Join(root, path)] = true
 			return nil
 		}
 		// Match chezmoi's two discovery rules. A standalone manifest has
@@ -233,7 +238,7 @@ func (c Client) inspectSource(root string) (map[string]bool, error) {
 		}
 		return c.checkManifest(source, path, parser)
 	})
-	return creates, err
+	return inventory, err
 }
 
 func manifestParser(ext string) string {

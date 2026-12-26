@@ -56,7 +56,7 @@ The CLI checks a file with Betterleaks and revalidates its content digest and so
 
 [External discovery](../internal/syncer/selection.go) applies [static directory exclusions](../internal/syncer/ignore.go) before reading manifests. It uses the same glob matcher as chezmoi 2.75. A templated ignore rule can depend on the command, so preflight keeps checking manifests when it cannot establish a static exclusion. Config lookup and manifest parsing use an empty temporary source directory to keep chezmoi's template loader out of ignored trees.
 
-If a `create_` target cannot be read as a file, chezmoi 2.75 can report success with an incomplete managed list. Before trusting a full listing, the CLI checks that every discovered `create_` entry appears or is ignored. Selections entirely present in the list remain usable.
+If a `create_` target cannot be read as a file, chezmoi 2.75 can report success with an incomplete managed list. Before trusting a full listing, the CLI checks that every discovered `create_` entry appears or is excluded by a static rule. A different command can interpret a dynamic ignore rule differently. Selections entirely present in the list remain usable.
 
 For a home edit, the new source mode is the old source mode restricted by chezmoi's effective umask. The journal stores that installed mode for verification and recovery. Windows compares only the read-only attribute in both steps. Linux refuses to change the original owner or group and checks for inherited POSIX ACLs on the staged file.
 

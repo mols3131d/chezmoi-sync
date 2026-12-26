@@ -216,6 +216,9 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 			return err
 		}
 		for _, parent := range parents {
+			if err := c.checkConfigTargets([]Change{item}); err != nil {
+				return err
+			}
 			if err := c.checkMapping(item); err != nil {
 				return err
 			}

@@ -11,27 +11,80 @@ import (
 
 func TestSyncPolicies(t *testing.T) {
 	bin := buildCLI(t)
-	t.Run("truncated managed entries", func(t *testing.T) {
+	for _, direction := range []string{"apply", "re-add"} {
+		t.Run("external directory "+direction, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			const source = "dot_config/external_pkg/sub/file"
+			const target = ".config/pkg/sub/file"
+			s.baseline(t, source)
+			home, repo := "before\n", "before\n"
+			if direction == "apply" {
+				repo = "upstream\n"
+				save(t, s.src, source, repo)
+			} else {
+				home = "local\n"
+				save(t, s.home, target, home)
+			}
+			s.json(t, "sync", "--apply").expect(t, false, "review required")
+			external := s
+			external.src = filepath.Join(s.src, "dot_config", "external_pkg")
+			external.initGit(t)
+			plan := s.json(t, "status", target)
+			apply := s.json(t, "sync", "--apply", target)
+			checkFile(t, s.src, source, repo)
+			checkFile(t, s.home, target, home)
+			if external.git(t, "status", "--porcelain") != "" {
+				t.Error("changed the nested checkout")
+			}
+			plan.plan(t, "review "+target)
+			apply.expect(t, false, "review required")
+			save(t, s.src, "chosen", "safe\n")
+			s.json(t, "sync", "--apply", "chosen").expect(t, true, "", "chosen")
+		})
+	}
+	t.Run("literal external prefix", func(t *testing.T) {
 		s := newSandbox(t, bin)
-		save(t, s.src, "a", "safe\n")
-		save(t, s.src, "create_b", "created only once\n")
-		save(t, s.src, "z", marker+"\n")
-		if err := os.Mkdir(filepath.Join(s.home, "b"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		plan := s.json(t, "status")
-		preview := s.json(t, "sync", "--dry-run")
-		apply := s.json(t, "sync", "--apply")
-		wantMissing(t, s.home, "a")
-		wantMissing(t, s.home, "z")
-		for _, result := range []report{plan, preview, apply} {
-			result.expect(t, false, "incomplete managed")
-		}
-		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
-		s.json(t, "status").expect(t, false, "incomplete managed")
-		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nb\n")
-		s.json(t, "status").plan(t, "apply z")
+		save(t, s.src, ".chezmoiroot", "root\n")
+		save(t, s.src, "root/literal_external_pkg/file", "safe\n")
+		s.json(t, "sync", "--apply").expect(t, true, "", "external_pkg/file")
+		checkFile(t, s.home, "external_pkg/file", "safe\n")
 	})
+	t.Run("config path as parent", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		save(t, s.src, "dot_config/chezmoi/chezmoi.toml/file", "data\n")
+		preview := s.json(t, "sync", "--dry-run")
+		result := s.json(t, "sync", "--apply")
+		wantMissing(t, s.home, ".config/chezmoi/chezmoi.toml")
+		preview.expect(t, false, "review required for changes to the chezmoi config")
+		result.expect(t, false, "review required for changes to the chezmoi config")
+		s.json(t, "status").plan(t, "apply .config/chezmoi/chezmoi.toml/file")
+	})
+	for _, kind := range []string{"plain", "dynamic"} {
+		t.Run("truncated managed entries "+kind, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			save(t, s.src, "a", "safe\n")
+			save(t, s.src, "create_b", "created only once\n")
+			save(t, s.src, "z", marker+"\n")
+			if kind == "dynamic" {
+				save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n{{ if ne .chezmoi.command \"managed\" }}b{{ end }}\n")
+			}
+			if err := os.Mkdir(filepath.Join(s.home, "b"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			plan := s.json(t, "status")
+			preview := s.json(t, "sync", "--dry-run")
+			apply := s.json(t, "sync", "--apply")
+			wantMissing(t, s.home, "a")
+			wantMissing(t, s.home, "z")
+			for _, result := range []report{plan, preview, apply} {
+				result.expect(t, false, "incomplete managed")
+			}
+			s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
+			s.json(t, "status").expect(t, false, "incomplete managed")
+			save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nb\n")
+			s.json(t, "status").plan(t, "apply z")
+		})
+	}
 	for _, kind := range []string{"invalid manifest", "unreadable", "nested pattern"} {
 		t.Run("ignored directory "+kind, func(t *testing.T) {
 			s := newSandbox(t, bin)
