@@ -11,6 +11,66 @@ import (
 
 func TestSyncPolicies(t *testing.T) {
 	bin := buildCLI(t)
+	for _, kind := range []string{"new", "update", "missing", "public", "dynamic"} {
+		t.Run("ignored parent "+kind, func(t *testing.T) {
+			if kind == "public" {
+				requireUnix(t)
+			}
+			if kind == "update" {
+				requireReplacement(t)
+			}
+			s := newSandbox(t, bin)
+			if err := os.Remove(filepath.Join(s.src, ".chezmoiignore")); err != nil {
+				t.Fatal(err)
+			}
+			const dir = ".config/example"
+			const path = dir + "/prefs"
+			const source = "dot_config/example/"
+			if kind != "missing" {
+				if err := os.MkdirAll(filepath.Join(s.home, dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if kind == "public" {
+					if err := os.Chmod(filepath.Join(s.home, dir), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			rule := "!prefs\n"
+			if kind == "dynamic" {
+				rule = "!{{ \"prefs\" }}\n"
+			}
+			save(t, s.src, source+".chezmoiignore", rule)
+			save(t, s.src, source+"local", "ignored\n")
+			if kind == "update" {
+				s.baseline(t, source+"prefs")
+			}
+			save(t, s.src, source+"prefs", "after\n")
+			if kind == "missing" {
+				s.json(t, "status").plan(t, "review "+path)
+				s.json(t, "sync", "--apply", path).expect(t, false, "review required")
+				wantMissing(t, s.home, dir)
+				return
+			}
+			s.json(t, "status").plan(t, "apply "+path)
+			if kind == "public" || kind == "dynamic" {
+				s.json(t, "sync", "--apply", path).expect(t, false, "parent")
+				wantMissing(t, s.home, path)
+				return
+			}
+			s.json(t, "sync", "--dry-run", path).expect(t, true, "")
+			args := []string{"sync", "--apply"}
+			if kind == "new" {
+				args = append(args, path)
+			}
+			s.json(t, args...).expect(t, true, "", path)
+			checkFile(t, s.home, path, "after\n")
+			wantMissing(t, s.home, dir+"/local")
+			if runtime.GOOS != "windows" && mode(t, filepath.Join(s.home, dir)) != 0o700 {
+				t.Fatal("changed permissions on the excluded parent")
+			}
+		})
+	}
 	for _, scope := range []string{"full", "selected"} {
 		t.Run("verify renders old "+scope, func(t *testing.T) {
 			s := newSandbox(t, bin)

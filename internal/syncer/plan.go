@@ -58,6 +58,7 @@ type Change struct {
 	file                       managedFile
 	base                       *entry
 	missing                    map[string]os.FileMode
+	unlistedParents            []string
 	parents                    parentSnapshot
 	home, target               string
 	mode, homeMode, sourceMode os.FileMode
@@ -216,6 +217,12 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 		return nil
 	}
 	item.mode = dump[item.Path].Perm
+	for dir := filepath.Dir(item.Path); dir != "."; dir = filepath.Dir(dir) {
+		key := filepath.ToSlash(dir)
+		if _, ok := dump[key]; !ok {
+			item.unlistedParents = append(item.unlistedParents, key)
+		}
+	}
 	if len(missing) > 0 {
 		item.missing = make(map[string]os.FileMode, len(missing))
 		for _, parent := range missing {

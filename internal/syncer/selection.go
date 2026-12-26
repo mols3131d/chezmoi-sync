@@ -33,11 +33,7 @@ func (c Client) sourcePath() (string, error) {
 // Filter before asking for status. Even a dry run of an ordinary-looking
 // modify_ file can run a script. An empty target list would evaluate everything.
 func (c Client) selectedStatus(cfg config, selected map[string]bool) (map[string]managedFile, map[string]string, error) {
-	root, err := c.sourcePath()
-	if err != nil {
-		return nil, nil, err
-	}
-	inventory, err := c.inspectSource(root)
+	inventory, err := c.inspectSource()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -254,10 +250,14 @@ func (c Client) readStatus(targets []string, statuses map[string]string) error {
 // chezmoi loads archives while discovering managed entries, even with
 // --exclude=externals and --refresh-externals=never. Check static manifests
 // before discovery, using chezmoi's format readers without rendering the file.
-func (c Client) inspectSource(root string) (sourceInventory, error) {
+func (c Client) inspectSource() (sourceInventory, error) {
+	root, err := c.sourcePath()
+	if err != nil {
+		return sourceInventory{}, err
+	}
 	source := os.DirFS(root)
 	inventory := sourceInventory{creates: make(map[string]bool), externalDirs: make(map[string]bool)}
-	err := fs.WalkDir(source, ".", func(path string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(source, ".", func(path string, d fs.DirEntry, err error) error {
 		if path == "." && os.IsNotExist(err) {
 			return nil // An absent effective source has no managed files.
 		}

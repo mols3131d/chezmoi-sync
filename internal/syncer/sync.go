@@ -194,7 +194,7 @@ func (c Client) checkedBytes(cfg config, item Change) ([]byte, error) {
 			return nil, errors.New("source changed or needs manual editing")
 		}
 		target = local
-	} else if err := checkParents(cfg, item, entries); err != nil {
+	} else if err := c.checkParents(cfg, item, entries); err != nil {
 		return nil, err
 	}
 	return target, nil
@@ -214,14 +214,32 @@ func (c Client) matchRendering(item Change, target []byte) (map[string]targetEnt
 	return entries, nil
 }
 
-func checkParents(cfg config, item Change, entries map[string]targetEntry) error {
+func (c Client) checkParents(cfg config, item Change, entries map[string]targetEntry) error {
+	var ignored directoryIgnores
+	if len(item.unlistedParents) > 0 {
+		inventory, err := c.inspectSource()
+		if err != nil {
+			return err
+		}
+		ignored = inventory.ignore
+	}
 	for dir := filepath.Dir(item.Path); dir != "."; dir = filepath.Dir(dir) {
-		parent := entries[filepath.ToSlash(dir)]
+		key := filepath.ToSlash(dir)
+		parent, listed := entries[key]
+		path := filepath.Join(cfg.DestDir, dir)
+		info, err := os.Lstat(path)
+		// A static exception can select a file without managing its
+		// parents. Reuse only existing private directories absent from
+		// both dumps. Never infer a mode for creating a new directory.
+		if slices.Contains(item.unlistedParents, key) {
+			if listed || err != nil || !ignored.matchesTarget(key) || (item.parents != nil && !item.parents.matches(path, info)) {
+				return fmt.Errorf("unconfirmed parent %q; review required", dir)
+			}
+			parent = targetEntry{Type: "dir", Perm: 0o700}
+		}
 		if parent.Type != "dir" {
 			return fmt.Errorf("unknown parent %q; review required", dir)
 		}
-		path := filepath.Join(cfg.DestDir, dir)
-		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
 			if mode, ok := item.missing[path]; !ok || mode != parent.Perm || cfg.created[path] != nil {
 				return fmt.Errorf("parent %q: %w", dir, errChanged)
