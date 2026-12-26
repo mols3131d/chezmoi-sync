@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -15,14 +16,47 @@ func TestE2E(t *testing.T) {
 		save(t, s.src, "pending", "after\n")
 		save(t, s.home, ".local file", "edited\n")
 		want := []string{"apply pending", "re-add .local file"}
-		for _, args := range [][]string{{"sync"}, {"sync", "--dry-run"}, {"status"}} {
-			r := s.json(t, args...)
-			r.expect(t, args[0] == "sync", "")
-			r.plan(t, want...)
+		before := map[string]os.FileMode{}
+		for _, path := range []string{
+			filepath.Join(s.src, "pending"), filepath.Join(s.home, "pending"),
+			filepath.Join(s.src, "dot_local file"), filepath.Join(s.home, ".local file"),
+		} {
+			info, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before[path] = info.Mode()
+		}
+		checkUnchanged := func() {
+			t.Helper()
+			for path, mode := range before {
+				if info, err := os.Lstat(path); err != nil || info.Mode() != mode {
+					t.Fatalf("preview changed file type or permissions of %q", path)
+				}
+			}
 			checkFile(t, s.home, "pending", "before\n")
 			checkFile(t, s.src, "pending", "after\n")
 			checkFile(t, s.src, "dot_local file", "before\n")
 			checkFile(t, s.home, ".local file", "edited\n")
+		}
+		for _, args := range [][]string{{"sync"}, {"sync", "--dry-run"}, {"status"}} {
+			r := s.json(t, args...)
+			r.expect(t, args[0] == "sync", "")
+			r.plan(t, want...)
+			for _, change := range r.Changes {
+				if change.Status != map[string]string{"pending": " M", ".local file": "MM"}[change.Path] {
+					t.Fatalf("incorrect status for %q: %q", change.Path, change.Status)
+				}
+			}
+			checkUnchanged()
+		}
+		for _, args := range [][]string{{"sync"}, {"sync", "--dry-run"}} {
+			out := s.cli(t, args...)
+			if out.code != 0 || out.stderr != "" || !strings.Contains(out.stdout, "Checks passed") ||
+				!strings.Contains(out.stdout, "--apply") || strings.Contains(out.stdout, "verified:") {
+				t.Fatalf("%v did not report a successful preview", args)
+			}
+			checkUnchanged()
 		}
 		defaultView, explicit := s.cli(t), s.cli(t, "status")
 		if defaultView != explicit || defaultView.code != 0 || defaultView.stderr != "" ||
@@ -31,35 +65,55 @@ func TestE2E(t *testing.T) {
 		}
 
 		applied := s.json(t, "sync", "--apply")
+		if !supportsReplacement {
+			applied.expect(t, true, "unsupported operation")
+			checkUnchanged()
+			return
+		}
 		applied.expect(t, true, "", "pending", ".local file")
 		applied.plan(t, want...)
 		checkFile(t, s.home, "pending", "after\n")
 		checkFile(t, s.src, "dot_local file", "edited\n")
-		clean := s.json(t, "status")
-		clean.expect(t, false, "")
-		clean.plan(t)
+		for _, args := range [][]string{{"status"}, {"sync"}, {"sync", "--dry-run"}, {"sync", "--apply"}} {
+			clean := s.json(t, args...)
+			clean.expect(t, false, "")
+			clean.plan(t)
+			checkFile(t, s.home, "pending", "after\n")
+			checkFile(t, s.src, "dot_local file", "edited\n")
+		}
 	})
 	t.Run("explicit selection", func(t *testing.T) {
 		s := newSandbox(t, bin)
-		s.baseline(t, "clean", "pending")
+		s.baseline(t, "clean", "pending", "other")
 		save(t, s.src, "pending", "after\n")
+		save(t, s.src, "other", "not selected\n")
 		save(t, s.home, "unmanaged", "unmanaged\n")
 		for _, name := range []string{"pending", "~/pending", filepath.Join(s.home, "pending")} {
 			r := s.json(t, "status", name)
 			r.expect(t, false, "")
 			r.plan(t, "apply pending")
 		}
+		for _, args := range [][]string{{"sync", "pending"}, {"sync", "--dry-run", "pending"}} {
+			r := s.json(t, args...)
+			r.expect(t, true, "")
+			r.plan(t, "apply pending")
+			checkFile(t, s.home, "pending", "before\n")
+			checkFile(t, s.home, "other", "before\n")
+		}
 		for _, bad := range []string{"clean", "unmanaged", "missing", "../outside", ".", "", filepath.Join(s.root, "outside")} {
 			commands := [][]string{{"sync"}, {"sync", "--dry-run"}, {"sync", "--apply"}}
-			// Unchanged managed files are valid status inputs (C5, open contract).
+			// Unchanged managed files are valid status inputs.
 			if bad != "clean" {
 				commands = append(commands, []string{"status"})
+			}
+			rejected := bad
+			if filepath.IsAbs(bad) {
+				rejected = filepath.Join("..", "outside")
 			}
 			for _, paths := range [][]string{{bad}, {"pending", bad}, {bad, "pending"}} {
 				for _, args := range commands {
 					r := s.json(t, append(args, paths...)...)
-					pathError := strings.Contains(r.Error, "expected a home file") || strings.Contains(r.Error, "no pending file change")
-					if *r.Checked || len(r.Applied) > 0 || !pathError {
+					if *r.Checked || len(r.Applied) > 0 || !strings.Contains(r.Error, strconv.Quote(rejected)) {
 						t.Fatalf("%v %q: expected rejection of the entire selection, got %q", args, paths, r.Error)
 					}
 					checkFile(t, s.home, "pending", "before\n")
@@ -67,30 +121,47 @@ func TestE2E(t *testing.T) {
 				}
 			}
 		}
+		if !supportsReplacement {
+			s.json(t, "sync", "--apply", "pending").expect(t, true, "unsupported operation")
+			checkFile(t, s.home, "pending", "before\n")
+			return
+		}
 		s.json(t, "sync", "--apply", "pending").expect(t, true, "", "pending")
 		checkFile(t, s.home, "pending", "after\n")
+		checkFile(t, s.home, "other", "before\n")
 		checkFile(t, s.home, "unmanaged", "unmanaged\n")
 	})
 	t.Run("scanner failures", func(t *testing.T) {
-		for _, side := range []string{"source", "home", "broken config"} {
-			t.Run(side, func(t *testing.T) {
+		for _, tc := range []struct {
+			name         string
+			home, broken bool
+		}{
+			{"source", false, false},
+			{"home", true, false},
+			{"broken config", false, true},
+			{"home broken config", true, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
 				s := newSandbox(t, bin)
 				s.baseline(t, "a", "b")
 				save(t, s.src, "a", "safe\n")
 				from, to := s.src, s.home
-				if side == "home" {
+				if tc.home {
 					from, to = to, from
 				}
 				reason := "betterleaks finding"
-				if side == "broken config" {
+				if tc.broken {
 					save(t, s.src, ".betterleaks.local.toml", "[malformed")
 					reason = "betterleaks failed"
 				}
 				save(t, from, "b", marker)
 				for _, args := range [][]string{{"sync"}, {"sync", "--dry-run"}, {"sync", "--apply"}} {
-					s.json(t, args...).expect(t, false, reason)
-					checkFile(t, s.home, "a", "before\n")
-					checkFile(t, to, "b", "before\n")
+					for _, selection := range [][]string{nil, {"b"}} {
+						s.json(t, append(args, selection...)...).expect(t, false, reason)
+						checkFile(t, s.home, "a", "before\n")
+						checkFile(t, to, "b", "before\n")
+						checkFile(t, from, "b", marker)
+					}
 				}
 				out := s.cli(t, "sync")
 				if out.code != 1 || !strings.Contains(out.stderr, reason) || strings.Contains(out.stdout, "Checks passed") {
@@ -99,23 +170,49 @@ func TestE2E(t *testing.T) {
 			})
 		}
 	})
-	t.Run("partial verification", func(t *testing.T) {
+	for _, side := range []string{"source", "home"} {
+		t.Run("partial verification "+side, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			from, to := s.src, s.home
+			if side == "home" {
+				requireReplacement(t)
+				s.baseline(t, "a", "b")
+				from, to = s.home, s.src
+			}
+			save(t, from, "a", "first")
+			save(t, from, "b", "second")
+			s = s.probe(t, "fail-second")
+			r := s.json(t, "sync", "--apply")
+			failed, err := os.ReadFile(filepath.Join(s.root, "calls.failed"))
+			if err != nil {
+				t.Fatalf("second verify never reached: %v", err)
+			}
+			verified := map[string]string{"a": "b", "b": "a"}[string(failed)]
+			if verified == "" || !strings.Contains(r.Error, `"`+string(failed)+`"`) {
+				t.Fatal("wrong failing path")
+			}
+			r.expect(t, true, "chezmoi verify", verified)
+			if len(r.Unverified) != 1 || r.Unverified[0] != string(failed) {
+				t.Fatalf("unverified = %q, want %q", r.Unverified, failed)
+			}
+			checkFile(t, to, "a", "first")
+			checkFile(t, to, "b", "second")
+		})
+	}
+	t.Run("update missing effective source", func(t *testing.T) {
 		s := newSandbox(t, bin)
-		save(t, s.src, "a", "first")
-		save(t, s.src, "b", "second")
-		s = s.probe(t, "fail-second")
-		r := s.json(t, "sync", "--apply")
-		failed, err := os.ReadFile(filepath.Join(s.root, "calls.failed"))
-		if err != nil {
-			t.Fatalf("second verify never reached: %v", err)
-		}
-		verified := map[string]string{"a": "b", "b": "a"}[string(failed)]
-		if verified == "" || !strings.Contains(r.Error, `"`+string(failed)+`"`) {
-			t.Fatal("wrong failing path")
-		}
-		r.expect(t, true, "chezmoi verify", verified)
-		checkFile(t, s.home, "a", "first")
-		checkFile(t, s.home, "b", "second")
+		save(t, s.src, ".chezmoiroot", "src\n")
+		s.initGit(t)
+		s.git(t, "branch", "--track", "local", "shared")
+		save(t, s.src, "src/a", "incoming\n")
+		s.git(t, "add", "src/a")
+		s.git(t, "commit", "-m", "first managed file")
+		s.git(t, "switch", "local")
+		wantMissing(t, s.src, "src")
+		updated := s.json(t, "update")
+		updated.expect(t, false, "")
+		updated.plan(t, "apply a")
+		wantMissing(t, s.home, "a")
 	})
 	t.Run("update guards", func(t *testing.T) {
 		s := newSandbox(t, bin)
@@ -158,8 +255,13 @@ func TestE2E(t *testing.T) {
 		checkFile(t, s.home, "safe", "before\n")
 		s.json(t, "sync", "--apply").expect(t, false, "review required")
 		checkFile(t, s.home, "safe", "before\n")
-		s.json(t, "sync", "--apply", "safe").expect(t, true, "", "safe")
-		checkFile(t, s.home, "safe", "incoming\n")
+		if supportsReplacement {
+			s.json(t, "sync", "--apply", "safe").expect(t, true, "", "safe")
+			checkFile(t, s.home, "safe", "incoming\n")
+		} else {
+			s.json(t, "sync", "--apply", "safe").expect(t, true, "unsupported operation")
+			checkFile(t, s.home, "safe", "before\n")
+		}
 		checkFile(t, s.home, "both", "edited\n")
 		checkFile(t, s.src, "both", "incoming\n")
 	})

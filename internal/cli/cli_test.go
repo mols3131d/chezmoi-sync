@@ -22,7 +22,7 @@ func TestHelp(t *testing.T) {
 
 func TestCommandHelp(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	for _, command := range []string{"status", "update", "sync"} {
+	for _, command := range []string{"status", "update", "sync", "recover"} {
 		t.Run(command, func(t *testing.T) {
 			var first string
 			for _, args := range [][]string{{"help", command}, {command, "--help"}, {command, "-h"}, {command, "--json", "--help"}} {
@@ -56,12 +56,18 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"update", "--apply"}, 1},
 		{[]string{"update", "--dry-run"}, 1},
 		{[]string{"update", "file"}, 1},
+		{[]string{"recover"}, 1},
+		{[]string{"recover", "--apply", "a", "b"}, 1},
+		{[]string{"recover", "--dry-run", "a"}, 1},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code := Run(tc.args, &stdout, &stderr)
 			if code != tc.code || stdout.Len() != 0 || stderr.Len() == 0 {
 				t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+			}
+			if tc.args[0] == "help" && !strings.Contains(stderr.String(), "recover") {
+				t.Error("help usage omits recover")
 			}
 			if tc.code == 1 && !strings.Contains(stderr.String(), "invalid command or flags") {
 				t.Fatalf("expected request rejection before tool lookup, got %q", stderr.String())
@@ -97,9 +103,15 @@ func TestPrintReport(t *testing.T) {
 			Changes: []syncer.Change{{Action: "review", Path: "conflict"}},
 		}, []string{"review", "conflict"}, "Checks passed"},
 		{"partial failure", syncer.Report{
-			Checked: true, Changes: []syncer.Change{change}, Applied: []string{"first"}, Error: "verify failed",
-		}, []string{"verified: first", "my file"}, "verified: my file"},
+			Checked: true, Changes: []syncer.Change{change}, Applied: []string{"first"},
+			Unverified: []string{"my file"}, Error: "verify failed",
+		}, []string{"verified: first", "written, recheck: my file"}, "verified: my file"},
 		{"blocked", syncer.Report{Error: "no upstream"}, nil, "No pending"},
+		{"interrupted", syncer.Report{Recovery: []syncer.Recovery{{
+			Path: "sub/a", Action: "apply", Stage: "stage", Parents: []string{"sub"}, Earlier: []string{"e"}, Later: []string{"l"},
+		}}, Checked: true}, []string{"recover --apply", "unfinished apply: sub/a", "stage", "check parent directory: sub", "earlier write: e", "later in original plan: l"}, "No pending"},
+		{"recovered", syncer.Report{Recovered: []string{"a"}, Checked: true}, []string{"recovered: a"}, "No pending"},
+		{"stopped", syncer.Report{Failed: []string{"a"}, Skipped: []string{"b"}, Remaining: []string{"z"}, Error: "interrupted"}, []string{"write failed: a", "not attempted: b", "changed after sync: z"}, "No pending"},
 		{"git", syncer.Report{
 			Git: &syncer.Repository{Upstream: true, Ahead: 1, Behind: 2, Dirty: true},
 		}, []string{"cached", "upstream=true", "ahead=1", "behind=2", "dirty=true", "conflicted=false"}, "Checks passed"},

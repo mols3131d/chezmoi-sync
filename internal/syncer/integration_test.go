@@ -2,13 +2,17 @@ package syncer
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
+
+const supportsReplacement = runtime.GOOS == "linux" || runtime.GOOS == "windows"
 
 type fixture struct {
 	Client
@@ -42,29 +46,31 @@ func setup(t *testing.T) fixture {
 		t.Fatalf("install chezmoi for integration tests or use -short: %v", err)
 	}
 	root := t.TempDir()
+	// Only inherit process-launch essentials. In particular, GIT_CONFIG
+	// and GIT_TEMPLATE_DIR can redirect writes or install hooks at init.
+	for _, pair := range os.Environ() {
+		key, value, _ := strings.Cut(pair, "=")
+		switch strings.ToUpper(key) {
+		case "", "PATH", "SYSTEMROOT", "PATHEXT", "COMSPEC", "TEMP", "TMP", "TMPDIR":
+			continue
+		}
+		t.Setenv(key, value)
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CEILING_DIRECTORIES", root)
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
-	// Hooks can export paths belonging to an unrelated checkout.
-	for _, key := range []string{
-		"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-		"GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "BETTERLEAKS_IGNORE_FILE",
-	} {
-		if value, ok := os.LookupEnv(key); ok {
-			t.Setenv(key, value)
-			if err := os.Unsetenv(key); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	src, dest := filepath.Join(root, "src"), filepath.Join(root, "home")
 	t.Setenv("HOME", dest)
 	t.Setenv("USERPROFILE", dest)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+	t.Setenv("APPDATA", filepath.Join(root, "roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(root, "local"))
 	for _, dir := range []string{src, dest} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -116,6 +122,18 @@ func TestBidirectionalSync(t *testing.T) {
 	}
 
 	result, err := f.Run(Request{Command: "sync", Apply: true})
+	if !supportsReplacement {
+		if !errors.Is(err, errors.ErrUnsupported) ||
+			!slices.Equal(result.Applied, []string{".config/sub/new"}) ||
+			!slices.Equal(result.Failed, []string{".local file"}) {
+			t.Fatalf("expected creation followed by replacement refusal, got %+v, %v", result, err)
+		}
+		expect(t, filepath.Join(f.dest, ".config/sub/new"), "new\n")
+		expect(t, filepath.Join(f.src, "dot_local file"), "original\n")
+		expect(t, filepath.Join(f.dest, ".local file"), "local edit\n")
+		expect(t, filepath.Join(f.dest, "remote"), "original\n")
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,10 +178,17 @@ func TestReviewAndSelection(t *testing.T) {
 		}
 	}
 	expect(t, filepath.Join(f.dest, "safe"), "original\n")
-	if _, err := f.Run(Request{Command: "sync", Paths: []string{"safe"}, Apply: true}); err != nil {
+	_, err = f.Run(Request{Command: "sync", Paths: []string{"safe"}, Apply: true})
+	if !supportsReplacement {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("expected replacement refusal, got %v", err)
+		}
+		expect(t, filepath.Join(f.dest, "safe"), "original\n")
+	} else if err != nil {
 		t.Fatal(err)
+	} else {
+		expect(t, filepath.Join(f.dest, "safe"), "selected")
 	}
-	expect(t, filepath.Join(f.dest, "safe"), "selected")
 	expect(t, filepath.Join(f.dest, "unknown"), "pre-existing")
 	expect(t, filepath.Join(f.dest, "both"), "from home")
 	expect(t, filepath.Join(f.src, "both"), "from source")
@@ -233,7 +258,11 @@ func TestPlanInvalidated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := f.plan(cfg, nil)
+	if err := cfg.openRoots(); err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.closeRoots()
+	plan, err := f.plan(cfg, nil, true)
 	if err != nil || len(plan) != 1 || plan[0].Action != capture {
 		t.Fatalf("unexpected plan: %v %v", plan, err)
 	}
@@ -247,7 +276,7 @@ func TestPlanInvalidated(t *testing.T) {
 			}
 			put(t, filepath.Join(f.src, "example"), src)
 			put(t, filepath.Join(f.dest, "example"), home)
-			if err := f.writeFile(cfg, plan[0]); err == nil || !strings.Contains(err.Error(), "changed since planning") {
+			if err := f.writeFile(cfg, plan[0], &Report{}); err == nil || !strings.Contains(err.Error(), "changed since planning") {
 				t.Fatalf("expected stale plan rejection, got %v", err)
 			}
 			expect(t, filepath.Join(f.src, "example"), src)
@@ -275,6 +304,15 @@ func TestNoImplicitGitWrites(t *testing.T) {
 
 // A local tracking branch exercises the real chezmoi pull without a remote.
 func TestUpdateThenReview(t *testing.T) {
+	// Git would copy this sentinel into .git and redirect config writes
+	// outside the checkout if the fixture inherited either setting.
+	outside := t.TempDir()
+	external := filepath.Join(outside, "config")
+	template := filepath.Join(outside, "template")
+	put(t, external, "# outside\n")
+	put(t, filepath.Join(template, "hooks", "sentinel"), "outside")
+	t.Setenv("GIT_CONFIG", external)
+	t.Setenv("GIT_TEMPLATE_DIR", template)
 	f := setup(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Fatalf("install git for integration tests or use -short: %v", err)
@@ -291,6 +329,10 @@ func TestUpdateThenReview(t *testing.T) {
 	git("config", "user.name", "Fixture")
 	git("config", "user.email", "fixture@example.invalid")
 	git("config", "core.autocrlf", "false")
+	expect(t, external, "# outside\n")
+	if _, err := os.Lstat(filepath.Join(f.src, ".git", "hooks", "sentinel")); !os.IsNotExist(err) {
+		t.Fatal("Git imported the caller's hook template")
+	}
 	f.baseline(t, "example")
 	git("add", ".")
 	git("commit", "-m", "initial")
@@ -328,4 +370,32 @@ func TestUpdateThenReview(t *testing.T) {
 		t.Fatalf("expected conflict protection, got %v", err)
 	}
 	expect(t, filepath.Join(f.dest, "example"), "home edit\n")
+}
+
+func TestNextEditUsesLastPublishedVersion(t *testing.T) {
+	f := setup(t)
+	f.baseline(t, "sample")
+	for _, step := range []struct {
+		from, to, text, action string
+	}{
+		{f.dest, f.src, "one", capture},
+		{f.src, f.dest, "two", deploy},
+		{f.dest, f.src, "three", capture},
+	} {
+		put(t, filepath.Join(step.from, "sample"), step.text)
+		result, err := f.Run(Request{Command: "sync", Apply: true})
+		if !supportsReplacement {
+			if !errors.Is(err, errors.ErrUnsupported) || len(result.Applied) != 0 {
+				t.Fatalf("expected replacement refusal, got %+v, %v", result, err)
+			}
+			expect(t, filepath.Join(step.to, "sample"), "original\n")
+			expect(t, filepath.Join(step.from, "sample"), step.text)
+			return
+		}
+		if err != nil || len(result.Changes) != 1 || result.Changes[0].Action != step.action ||
+			!slices.Equal(result.Applied, []string{"sample"}) || len(result.Unverified) != 0 {
+			t.Fatalf("expected a verified %s, got %+v, %v", step.action, result, err)
+		}
+		expect(t, filepath.Join(step.to, "sample"), step.text)
+	}
 }

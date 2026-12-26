@@ -4,7 +4,9 @@ package syncer
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -23,6 +25,8 @@ func (r Request) valid() bool {
 		return !r.Apply && !r.DryRun && len(r.Paths) == 0
 	case "sync":
 		return !(r.Apply && r.DryRun)
+	case "recover":
+		return len(r.Paths) == 1 && !r.DryRun
 	default:
 		return false
 	}
@@ -30,11 +34,17 @@ func (r Request) valid() bool {
 
 // Report contains file decisions and verified writes, without file contents.
 type Report struct {
-	Git     *Repository `json:"git"`
-	Changes []Change    `json:"changes"`
-	Checked bool        `json:"checked"`
-	Applied []string    `json:"applied,omitempty"`
-	Error   string      `json:"error,omitempty"`
+	Git        *Repository `json:"git"`
+	Changes    []Change    `json:"changes"`
+	Checked    bool        `json:"checked"`
+	Applied    []string    `json:"applied,omitempty"`
+	Unverified []string    `json:"unverified,omitempty"`
+	Failed     []string    `json:"failed,omitempty"`
+	Skipped    []string    `json:"skipped,omitempty"`
+	Remaining  []string    `json:"remaining,omitempty"`
+	Recovery   []Recovery  `json:"recovery,omitempty"`
+	Recovered  []string    `json:"recovered,omitempty"`
+	Error      string      `json:"error,omitempty"`
 }
 
 // Run defaults to a preview for sync requests. A failed write may leave
@@ -48,12 +58,50 @@ func (c Client) Run(req Request) (Report, error) {
 	if err != nil {
 		return result, err
 	}
+	if err := cfg.openRoots(); err != nil {
+		return result, err
+	}
+	defer cfg.closeRoots()
+	selected, err := selection(cfg.DestDir, req.Paths)
+	if err != nil {
+		return result, err
+	}
+	if err := c.checkJournalLocation(cfg); err != nil {
+		return result, err
+	}
+	j, err := openJournal(cfg.home, req.Apply || req.Command == "update")
+	if err != nil {
+		return result, err
+	}
+	defer j.close()
+	if j.dir != nil {
+		cfg.journal = j
+	}
+	if err := j.load(selected, req.Command == "sync", &result); err != nil {
+		return result, err
+	}
+	if len(result.Recovery) > 0 && req.Command != "recover" {
+		if req.Command != "status" {
+			return result, errors.New("unfinished sync; review with chezmoi-sync recover before retrying")
+		}
+		cfg.pending = make(map[string]bool)
+		for _, r := range result.Recovery {
+			cfg.pending[r.Path] = true
+		}
+	}
 	result.Git, err = gitStatus(cfg.WorkingTree)
 	if err != nil {
 		return result, err
 	}
 	if result.Git != nil && result.Git.Conflicted {
 		return result, errors.New("resolve Git conflicts before evaluating the source")
+	}
+	if req.Command == "recover" {
+		if len(result.Recovery) != 1 {
+			return result, errors.New("expected exactly one unfinished sync for this path")
+		}
+		err = c.recover(cfg, req.Apply, &result)
+		return result, err
 	}
 	if req.Command == "update" {
 		if cfg.Update.Command != "" {
@@ -63,26 +111,12 @@ func (c Client) Run(req Request) (Report, error) {
 		if g == nil || !g.Upstream || g.Dirty || g.Ahead > 0 {
 			return result, errors.New("update needs a clean checkout with an upstream and no unpushed commits")
 		}
-		if _, err := c.output("update", "--apply=false"); err != nil {
+		if _, err := c.run(j.lock, "update", "--apply=false"); err != nil {
 			return result, err
 		}
 		return c.Run(Request{Command: "status"})
 	}
-	selected := make(map[string]bool)
-	for _, path := range req.Paths {
-		path = strings.TrimPrefix(filepath.ToSlash(path), "~/")
-		if filepath.IsAbs(path) {
-			path, err = filepath.Rel(cfg.DestDir, path)
-			if err != nil {
-				return result, err
-			}
-		}
-		if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
-			return result, fmt.Errorf("expected a home file: %q", path)
-		}
-		selected[filepath.ToSlash(filepath.Clean(path))] = true
-	}
-	result.Changes, err = c.plan(cfg, selected)
+	result.Changes, err = c.plan(cfg, selected, req.Command == "sync")
 	if err != nil || req.Command != "sync" || len(result.Changes) == 0 {
 		return result, err
 	}
@@ -90,5 +124,78 @@ func (c Client) Run(req Request) (Report, error) {
 		return result, errors.New("checkout is behind its cached upstream; update and review first")
 	}
 	err = c.sync(cfg, req.Apply, &result)
+	// An attempted write can create parents and change template output
+	// even if no file was installed.
+	if req.Apply && result.Checked {
+		err = errors.Join(err, c.refresh(cfg, selected, &result))
+	}
 	return result, err
+}
+
+// Even a partial batch can invalidate a template outside the initial plan.
+// Never expand an explicit selection or write a second plan.
+func (c Client) refresh(cfg config, selected map[string]bool, result *Report) error {
+	if err := cfg.checkRoots(); err != nil {
+		result.Unverified = append(result.Unverified, result.Applied...)
+		result.Applied = nil
+		return err
+	}
+	var gitErr error
+	if result.Git != nil {
+		result.Git, gitErr = gitStatus(cfg.WorkingTree)
+	}
+	if len(selected) > 0 && len(result.Applied) == 0 {
+		return gitErr
+	}
+	// Reuse the same path groups as the plan. A template can depend on
+	// other arguments even when each path verifies by itself.
+	_, pending, err := c.selectedStatus(cfg, selected)
+	var verifyErr error
+	if err != nil {
+		// A partial status cannot confirm a clean result. Keep any known
+		// pending paths without claiming that other writes are verified.
+		verifyErr = fmt.Errorf("refresh after sync: %w", err)
+		result.Unverified = append(result.Unverified, result.Applied...)
+		result.Applied = nil
+	}
+	// A written path still pending under the original request belongs in unverified.
+	verified := result.Applied[:0]
+	for _, path := range result.Applied {
+		if _, changed := pending[path]; changed {
+			result.Unverified = append(result.Unverified, path)
+			verifyErr = errors.New("final verification failed: written paths still have pending changes")
+			continue
+		}
+		verified = append(verified, path)
+	}
+	result.Applied = verified
+	for _, group := range [][]string{result.Failed, result.Skipped, result.Unverified} {
+		for _, path := range group {
+			delete(pending, path)
+		}
+	}
+	result.Remaining = slices.Sorted(maps.Keys(pending))
+	if len(result.Remaining) > 0 {
+		return errors.Join(gitErr, verifyErr, errors.New("remaining changes after sync; review the new plan"))
+	}
+	return errors.Join(gitErr, verifyErr)
+}
+
+func selection(home string, paths []string) (map[string]bool, error) {
+	selected := make(map[string]bool)
+	for _, path := range paths {
+		path = strings.TrimPrefix(filepath.ToSlash(path), "~/")
+		if filepath.IsAbs(path) {
+			var err error
+			path, err = filepath.Rel(home, path)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
+			return nil, fmt.Errorf("expected a home file: %q", path)
+		}
+		selected[filepath.ToSlash(filepath.Clean(path))] = true
+	}
+	return selected, nil
 }
