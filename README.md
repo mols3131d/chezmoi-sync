@@ -18,6 +18,8 @@ Use `chezmoi-sync status` to see pending changes and `chezmoi-sync sync` to prev
 
 Close programs writing to the files first. Replacing existing files requires Linux read leases on a local filesystem or Windows file sharing controls. Use the Linux filesystem inside WSL. Replacement on WSL's 9p Windows drives is refused.
 
+On Linux, a file with special permission bits, user extended attributes, a POSIX access ACL or file capabilities requires manual review before replacement. The sync tool cannot transfer these settings to a new file.
+
 If a sync stops, earlier files may already be updated. Run `chezmoi-sync status` and inspect any unfinished path with `chezmoi-sync recover PATH`. After reviewing both files and any retained original, use `chezmoi-sync recover --apply PATH` to confirm or repair the baseline. Recovery leaves file contents untouched. Keep the private `.chezmoi-sync` directory at the destination root out of your managed files.
 
 See the [command reference](skills/chezmoi-sync-help/SKILL.md) for common tasks or run `chezmoi-sync --help` for commands and options.

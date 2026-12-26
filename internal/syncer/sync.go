@@ -111,58 +111,6 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 	return writeErr
 }
 
-// The active config can be a symlink into either tree. Check the actual
-// write target before preflight and again after rendering each file.
-func (c Client) checkConfigTargets(items []Change) error {
-	raw, err := c.output("execute-template", "{{ .chezmoi.configFile }}")
-	if err != nil {
-		return err
-	}
-	active := string(raw)
-	if !filepath.IsAbs(active) {
-		return errors.New("cannot identify the active chezmoi configuration")
-	}
-	configInfo, err := os.Stat(active)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if os.IsNotExist(err) {
-		if _, linkErr := os.Lstat(active); !os.IsNotExist(linkErr) {
-			return errors.New("cannot resolve the active chezmoi configuration")
-		}
-	}
-	for _, item := range items {
-		path := item.file.Absolute
-		if item.Action == capture {
-			path = item.file.SourceAbsolute
-		}
-		match := strings.EqualFold(filepath.Clean(path), filepath.Clean(active)) || (item.Action == deploy && isConfigFile(active, path))
-		if !match && configInfo != nil {
-			info, err := os.Stat(path)
-			if err != nil && !os.IsNotExist(err) {
-				return err
-			}
-			match = info != nil && os.SameFile(configInfo, info)
-		}
-		if match {
-			return fmt.Errorf("%q: review required for changes to the chezmoi config", item.Path)
-		}
-	}
-	return nil
-}
-
-func isConfigFile(active, path string) bool {
-	active, path = filepath.Clean(active), filepath.Clean(path)
-	// Another supported extension can take precedence on the next lookup.
-	switch strings.ToLower(filepath.Base(path)) {
-	case "chezmoi.json", "chezmoi.jsonc", "chezmoi.yaml", "chezmoi.yml", "chezmoi.toml":
-		// A new file in another XDG config directory can also take precedence.
-		return strings.EqualFold(filepath.Dir(active), filepath.Dir(path)) ||
-			strings.EqualFold(filepath.Base(filepath.Dir(path)), "chezmoi")
-	}
-	return false
-}
-
 // A new .chezmoiroot can select different source files with identical
 // contents and modes. Only the original path was checked by Betterleaks.
 func (c Client) checkMapping(item Change) error {

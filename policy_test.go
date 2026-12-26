@@ -11,6 +11,66 @@ import (
 
 func TestSyncPolicies(t *testing.T) {
 	bin := buildCLI(t)
+	for _, tc := range []struct{ name, file, body string }{
+		{"default", "chezmoi.toml", "[git]\nautoAdd=true\nautoCommit=true\n"},
+		{"fallback", "chezmoi.yaml", "git:\n  autoAdd: true\n"},
+	} {
+		t.Run("config directory alias "+tc.name, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			s.baseline(t, "z")
+			save(t, s.home, "z", "edited\n")
+			dir := filepath.Join(s.home, ".config", "chezmoi")
+			if tc.name == "fallback" {
+				extra := filepath.Join(s.home, "extra")
+				s.env = append(s.env, "XDG_CONFIG_DIRS="+extra)
+				dir = filepath.Join(extra, "chezmoi")
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(s.home, "configs")
+			if err := os.Rename(dir, target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, dir); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlink permission: %v", err)
+				}
+				t.Fatal(err)
+			}
+			save(t, s.src, "configs/"+tc.file, tc.body)
+			preview := s.json(t, "sync", "--dry-run")
+			result := s.json(t, "sync", "--apply")
+			wantMissing(t, target, tc.file)
+			checkFile(t, s.src, "z", "before\n")
+			preview.expect(t, false, "review required for changes to the chezmoi config")
+			result.expect(t, false, "review required for changes to the chezmoi config")
+			s.json(t, "status", "z").plan(t, "re-add z")
+		})
+	}
+	t.Run("sample config outside search path", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		const path = "sample/chezmoi/chezmoi.toml"
+		save(t, s.src, path, "# example\n")
+		s.json(t, "sync", "--apply", path).expect(t, true, "", path)
+		checkFile(t, s.home, path, "# example\n")
+	})
+	for _, name := range []string{".chezmoiexternal.toml.bak", ".chezmoiexternals/.gitkeep", ".chezmoiexternals/.hidden.toml"} {
+		t.Run("ignored external "+name, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			save(t, s.src, "a", "pending\n")
+			save(t, s.src, name, "{{ invalid }}")
+			if managed := s.tool(t, "chezmoi", "managed"); managed != "a" {
+				t.Fatalf("unexpected managed files %q", managed)
+			}
+			plan := s.json(t, "status", "a")
+			result := s.json(t, "sync", "--apply", "a")
+			plan.expect(t, false, "")
+			plan.plan(t, "apply a")
+			result.expect(t, true, "", "a")
+			checkFile(t, s.home, "a", "pending\n")
+		})
+	}
 	for _, direction := range []string{"apply", "re-add"} {
 		t.Run("remapped "+direction, func(t *testing.T) {
 			s := newSandbox(t, bin)

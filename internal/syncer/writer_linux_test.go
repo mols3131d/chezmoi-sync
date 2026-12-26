@@ -20,6 +20,66 @@ func openTestWriter(t *testing.T, path string) *os.File {
 	return editor
 }
 
+func setTestAttr(t *testing.T, path string) {
+	t.Helper()
+	err := unix.Setxattr(path, "user.test", []byte("note"), 0)
+	if errors.Is(err, unix.ENOTSUP) {
+		t.Skip("filesystem does not support user attributes")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncPreservesLinuxMetadata(t *testing.T) {
+	for _, action := range []string{deploy, capture} {
+		for _, metadata := range []string{"special mode", "xattr"} {
+			t.Run(action+"/"+metadata, func(t *testing.T) {
+				f := setup(t)
+				f.baseline(t, "example")
+				from, to := filepath.Join(f.src, "example"), filepath.Join(f.dest, "example")
+				if action == capture {
+					from, to = to, from
+				}
+				put(t, from, "proposal\n")
+				if metadata == "xattr" {
+					setTestAttr(t, to)
+				} else {
+					info, err := os.Stat(to)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chmod(to, info.Mode()|os.ModeSticky); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before, err := os.Stat(to)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, err := f.Run(Request{Command: "sync", Apply: true})
+				if err == nil || r.Checked || len(r.Changes) != 1 || r.Changes[0].Action != review {
+					t.Errorf("expected review before replacement, got %+v, %v", r, err)
+				}
+				after, err := os.Stat(to)
+				if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() {
+					t.Fatal("replaced file or changed permissions")
+				}
+				if metadata == "xattr" {
+					buf := make([]byte, 4)
+					if _, err := unix.Getxattr(to, "user.test", buf); err != nil || string(buf) != "note" {
+						t.Fatal("lost user attribute")
+					}
+				} else if after.Mode()&os.ModeSticky == 0 {
+					t.Fatal("lost sticky bit")
+				}
+				expect(t, to, "original\n")
+				expect(t, from, "proposal\n")
+			})
+		}
+	}
+}
+
 func TestPublishRefusesOpenWriter(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "file")
@@ -52,7 +112,7 @@ func TestPublishRefusesOpenWriter(t *testing.T) {
 }
 
 func TestWriterGuardAfterRead(t *testing.T) {
-	for _, change := range []string{"lease break", "chmod", "swapped file"} {
+	for _, change := range []string{"lease break", "chmod", "xattr", "swapped file"} {
 		for _, when := range []string{"before link", "after link"} {
 			t.Run(change+"/"+when, func(t *testing.T) {
 				checkDisplacedFile(t, change, when == "after link")
@@ -111,6 +171,8 @@ func checkDisplacedFile(t *testing.T, change string, written bool) {
 		if err := observer.Chmod(wantMode); err != nil {
 			t.Fatal(err)
 		}
+	case "xattr":
+		setTestAttr(t, filepath.Join(dir, old.original))
 	case "swapped file":
 		if err := root.Rename(old.original, "saved"); err != nil {
 			t.Fatal(err)

@@ -61,6 +61,13 @@ type Change struct {
 	mode, homeMode, sourceMode os.FileMode
 }
 
+func (item Change) writeTarget() string {
+	if item.Action == capture {
+		return item.file.SourceAbsolute
+	}
+	return item.file.Absolute
+}
+
 func (c Client) plan(cfg config, selected map[string]bool, requireChanges bool) ([]Change, error) {
 	files, statuses, err := c.selectedStatus(cfg, selected)
 	if err != nil {
@@ -201,6 +208,11 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 		attrs := strings.TrimPrefix(strings.TrimPrefix(name, "private_"), "readonly_")
 		if !strings.HasPrefix(attrs, "empty_") {
 			item.Action, item.Reason = review, "empty home edit needs an empty_ source"
+		}
+	}
+	if item.Action != review && home != "" {
+		if err := checkReplacementMetadata(item.writeTarget()); err != nil {
+			item.Action, item.Reason = review, err.Error()
 		}
 	}
 	return nil

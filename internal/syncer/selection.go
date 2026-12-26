@@ -135,18 +135,47 @@ func (c Client) checkExternals(root string) error {
 			}
 			return nil
 		}
-		if d.Name() != ".chezmoiexternals" && !strings.HasPrefix(d.Name(), ".chezmoiexternal.") &&
-			!strings.Contains("/"+path, "/.chezmoiexternals/") {
+		// Match chezmoi's two discovery rules. A standalone manifest has
+		// an exact name. Inside .chezmoiexternals, dotfiles are ignored.
+		name := strings.TrimSuffix(d.Name(), ".tmpl")
+		ext := filepath.Ext(name)
+		parser := manifestParser(ext)
+		switch {
+		case d.Name() == ".chezmoiexternals":
+			return fmt.Errorf("expected an external manifest directory %q", path)
+		case strings.Contains("/"+path, "/.chezmoiexternals/"):
+			if strings.HasPrefix(d.Name(), ".") {
+				return nil
+			}
+		case parser == "" || name != ".chezmoiexternal"+ext:
 			return nil
 		}
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("expected regular external manifest %q", path)
 		}
-		return c.checkManifest(source, path)
+		if parser == "" {
+			return fmt.Errorf("unrecognized external manifest %q", path)
+		}
+		return c.checkManifest(source, path, parser)
 	})
 }
 
-func (c Client) checkManifest(source fs.FS, path string) error {
+func manifestParser(ext string) string {
+	switch ext {
+	case ".toml":
+		return "fromToml"
+	case ".json":
+		return "fromJson"
+	case ".jsonc":
+		return "fromJsonc"
+	case ".yaml", ".yml":
+		return "fromYaml"
+	default:
+		return ""
+	}
+}
+
+func (c Client) checkManifest(source fs.FS, path, parser string) error {
 	data, err := fs.ReadFile(source, path)
 	if err != nil {
 		return err
@@ -154,13 +183,6 @@ func (c Client) checkManifest(source fs.FS, path string) error {
 	// Even without a .tmpl suffix, chezmoi processes directives and templates.
 	if bytes.Contains(data, []byte("{{")) || bytes.Contains(data, []byte("chezmoi:template:")) {
 		return fmt.Errorf("templated external manifest %q needs review before discovery", path)
-	}
-	parse := map[string]string{
-		".toml": "fromToml", ".json": "fromJson", ".jsonc": "fromJsonc", ".yaml": "fromYaml", ".yml": "fromYaml",
-	}
-	parser, ok := parse[filepath.Ext(strings.TrimSuffix(path, ".tmpl"))]
-	if !ok {
-		return fmt.Errorf("unrecognized external manifest %q", path)
 	}
 	var entries map[string]map[string]any
 	template := fmt.Sprintf("{{ include %q | %s | toJson }}", path, parser)

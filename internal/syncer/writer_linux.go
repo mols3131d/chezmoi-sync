@@ -5,9 +5,51 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
+
+// Replacement creates a new inode. Do not discard metadata that chezmoi's
+// file mode and content digest cannot represent or safely transfer.
+func checkReplacementMetadata(path string) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		return errors.New("cannot check file metadata before replacement")
+	}
+	defer f.Close()
+	return checkFileMetadata(f)
+}
+
+func checkFileMetadata(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("cannot confirm regular file metadata")
+	}
+	if info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+		return errors.New("replacement would discard special permission bits")
+	}
+	defer runtime.KeepAlive(f)
+	fd := int(f.Fd())
+	size, err := unix.Flistxattr(fd, nil)
+	if errors.Is(err, unix.ENOTSUP) || (err == nil && size == 0) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check extended attributes: %w", err)
+	}
+	names := make([]byte, size)
+	n, err := unix.Flistxattr(fd, names)
+	if err != nil {
+		return fmt.Errorf("list extended attributes: %w", err)
+	}
+	for name := range strings.SplitSeq(string(names[:n]), "\x00") {
+		if strings.HasPrefix(name, "user.") || name == "system.posix_acl_access" || name == "security.capability" {
+			return errors.New("replacement would discard extended attributes or permissions")
+		}
+	}
+	return nil
+}
 
 func openGuardedFile(dir *os.Root, name string) (*os.File, error) {
 	// Avoid blocking on another lease or a FIFO substituted after Lstat.
@@ -46,6 +88,9 @@ func acquireReadLease(fd uintptr) error {
 }
 
 func checkWriterGuard(f *os.File) error {
+	if err := checkFileMetadata(f); err != nil {
+		return errors.Join(errChanged, err)
+	}
 	// F_GETLEASE reports F_UNLCK even when a writer is still waiting for
 	// the lease to break. Closing the file will let that writer proceed.
 	lease, err := unix.FcntlInt(f.Fd(), unix.F_GETLEASE, 0)

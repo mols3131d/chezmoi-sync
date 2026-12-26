@@ -115,6 +115,6 @@ func showHelp(topics []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, help)
 		return 0
 	}
-	fmt.Fprintln(stderr, "Usage: chezmoi-sync help [status|update|sync]")
+	fmt.Fprintln(stderr, "Usage: chezmoi-sync help [status|update|sync|recover]")
 	return 2
 }

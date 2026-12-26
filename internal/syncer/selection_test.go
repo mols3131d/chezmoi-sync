@@ -69,11 +69,21 @@ func TestRejectEagerExternalsBeforeDiscovery(t *testing.T) {
 	}))
 	defer server.Close()
 	put(t, filepath.Join(f.src, "chosen"), "safe")
-	for _, kind := range []string{"archive", "archive-file", "{{ .chezmoi.command }}"} {
-		put(t, filepath.Join(f.src, "sub", ".chezmoiexternal.toml"), fmt.Sprintf("[other]\ntype='%s'\nurl='%s'\n", kind, server.URL))
+	for _, tc := range []struct{ name, kind string }{
+		{".chezmoiexternal.toml", "archive"},
+		{".chezmoiexternal.toml.tmpl", "archive-file"},
+		{".chezmoiexternal.toml", "{{ .chezmoi.command }}"},
+		{".chezmoiexternals/team.toml", "archive"},
+		{".chezmoiexternals/team.toml.tmpl", "{{ .chezmoi.command }}"},
+	} {
+		path := filepath.Join(f.src, "sub", tc.name)
+		put(t, path, fmt.Sprintf("[other]\ntype='%s'\nurl='%s'\n", tc.kind, server.URL))
 		_, err := f.Run(Request{Command: "status", Paths: []string{"chosen"}})
 		if err == nil || !strings.Contains(err.Error(), "external manifest") {
-			t.Errorf("expected external manifest rejection for %q, got %v", kind, err)
+			t.Errorf("expected external manifest rejection for %s (%q), got %v", tc.name, tc.kind, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if n := requests.Load(); n != 0 {

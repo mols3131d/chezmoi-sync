@@ -66,6 +66,9 @@ func TestInvalidArguments(t *testing.T) {
 			if code != tc.code || stdout.Len() != 0 || stderr.Len() == 0 {
 				t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 			}
+			if tc.args[0] == "help" && !strings.Contains(stderr.String(), "recover") {
+				t.Error("help usage omits recover")
+			}
 			if tc.code == 1 && !strings.Contains(stderr.String(), "invalid command or flags") {
 				t.Fatalf("expected request rejection before tool lookup, got %q", stderr.String())
 			}

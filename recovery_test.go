@@ -55,6 +55,19 @@ func TestInterruptedWriter(t *testing.T) {
 
 func TestRecovery(t *testing.T) {
 	bin := buildCLI(t)
+	t.Run("ignored external backup", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		s.baseline(t, "a")
+		save(t, s.src, "a", "edited\n")
+		s.probe(t, "fail-state").json(t, "sync", "--apply").expect(t, true, "chezmoi state")
+		save(t, s.src, ".chezmoiexternal.toml.bak", "invalid toml")
+		result := s.json(t, "recover", "--apply", "a")
+		result.expect(t, true, "")
+		if !slices.Equal(result.Recovered, []string{"a"}) {
+			t.Fatal("backup prevented recovery")
+		}
+		s.json(t, "status", "a").plan(t)
+	})
 	t.Run("earlier baseline invalidated", func(t *testing.T) {
 		s := newSandbox(t, bin)
 		s.baseline(t, "a", "b")

@@ -50,7 +50,9 @@ For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchange
 
 ### Write boundary
 
-The CLI checks a file with Betterleaks and revalidates its content digest and source mapping before writing. The write target in either direction must be distinct from the active chezmoi configuration, including its symlink target. The CLI uses chezmoi for rendering, conflict checks, directory creation and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
+The CLI checks a file with Betterleaks and revalidates its content digest and source mapping before writing. The CLI uses chezmoi for rendering, conflict checks, directory creation and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
+
+[Configuration checks](../internal/syncer/config_targets.go) protect the active chezmoi configuration and its symlink target in both directions. Deploying a new config file in an XDG search directory can also change the next command. The checks compare the directories themselves, including aliases, so a sample config outside the search path can still be synced.
 
 [File installation](../internal/syncer/publish.go) stages the checked bytes in the parent directory. An existing file moves aside for a content and mode check. A hard link publishes the new file only if the name is still available. Another writer can create the name in that interval. Keep any displaced original if restoring it would overwrite the new file.
 
