@@ -4,6 +4,10 @@ about: Report unexpected behavior in chezmoi-sync.
 labels: bug
 ---
 
+## Description
+
+<!-- In one or two plain sentences, say who or what is affected, what goes wrong, and why it matters. -->
+
 <!-- Use a temporary home directory and synthetic files. Never use or share real dotfiles.
 Redact secrets from commands, paths, and output before posting. -->
 
@@ -18,7 +22,7 @@ Redact secrets from commands, paths, and output before posting. -->
 
 ## Actual result
 
-<!-- What happened? Include only relevant, redacted output. -->
+<!-- Give the exact error or observed result at the failing step. Include only relevant, redacted output. -->
 
 ## Environment
 

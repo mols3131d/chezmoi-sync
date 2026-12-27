@@ -1,8 +1,12 @@
+## Description
+
+<!-- In one or two plain sentences, say what changed, who or what it affects, and how. -->
+
 <!-- Use Refs #N for related work or Closes #N if this PR completes the issue. -->
 
 ## Changes
 
-<!-- What changed and why? -->
+<!-- Point reviewers to specific changes or trade-offs worth checking. -->
 
 ## Verification
 

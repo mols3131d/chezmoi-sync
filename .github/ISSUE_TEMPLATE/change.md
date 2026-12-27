@@ -3,13 +3,13 @@ name: Feature or improvement
 about: Propose a new feature or an improvement to an existing one.
 ---
 
-## Problem
+## Description
 
-<!-- What problem would this feature or improvement solve? -->
+<!-- In one or two plain sentences, describe the proposed change, who it helps, and what problem it solves. -->
 
 ## Scope
 
-<!-- What should change? What stays out of scope? -->
+<!-- Which cases are in scope, and which are out? -->
 
 ## Acceptance criteria
 
