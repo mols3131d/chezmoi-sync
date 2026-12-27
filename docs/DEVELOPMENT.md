@@ -50,6 +50,8 @@ For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchange
 
 ### Write boundary
 
+The [pre-sync snapshot proposal](PRE_SYNC_SNAPSHOTS.md) describes how a future writer could delegate file installation to chezmoi while preserving the safeguards below.
+
 The CLI checks every selected source mapping during preflight, checks each file with Betterleaks and revalidates its content digest and mapping before writing. The CLI uses chezmoi for rendering, conflict checks and verification. Calling `apply` or `re-add` to write a live file would allow a second render or a different home edit to replace the checked content.
 
 The plan records the identity and mode of existing parent directories, including the destination or checkout root, and the intended modes of missing parents. After chezmoi checks for deletion conflicts, the CLI creates each missing directory exclusively through its parent handle and records its directory baseline. If another program creates the name first, the CLI stops and leaves that entry and its permissions alone. Files in one batch can share a directory created by that batch while its identity and mode still match. The CLI checks the opened directories against these records before staging and checks the path again before publishing.

@@ -67,7 +67,9 @@ func newSandbox(t *testing.T, bin string) sandbox {
 	s := sandbox{bin: bin, root: root, home: home, env: []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home,
 		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
-		"XDG_DATA_HOME=" + filepath.Join(root, "data"),
+		// chezmoi stops looking for a parent .git at HOME. Keep its default
+		// source under that boundary even when TMPDIR is inside a checkout.
+		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
 		"XDG_CACHE_HOME=" + filepath.Join(root, "cache"),
 		"XDG_STATE_HOME=" + filepath.Join(root, "state"),
 		"APPDATA=" + filepath.Join(root, "roaming"), "LOCALAPPDATA=" + filepath.Join(root, "local"),
@@ -123,6 +125,12 @@ func (s sandbox) baseline(t *testing.T, names ...string) {
 		save(t, s.src, name, "before\n")
 	}
 	s.tool(t, "chezmoi", "apply")
+}
+
+func (s sandbox) entryState(t *testing.T, name string) string {
+	t.Helper()
+	key := filepath.ToSlash(filepath.Join(s.home, name))
+	return s.tool(t, "chezmoi", "state", "get", "--bucket=entryState", "--key="+key)
 }
 
 type output struct {
