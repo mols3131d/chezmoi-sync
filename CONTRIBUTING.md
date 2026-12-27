@@ -10,7 +10,7 @@ Contributions to this personal project are welcome.
 - For substantial changes, open or update an issue before you start.
 - Record decisions in the issue and link any design documents.
 
-Reserve the `no-human-intervention` label for issues and pull requests created without human direction or review.
+Apply `no-human-intervention` only to issues and PRs created without human direction or review. Remove it once a human explicitly approves the issue or PR.
 
 ## Branches
 
