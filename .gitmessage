@@ -1,11 +1,7 @@
-# type(scope): concise outcome
-# Scope is optional. Common types include feat, fix, docs, test, and refactor.
+# type(scope): concrete change
+# Describe one meaningful step in the subject. Scope is optional.
+# Reuse domain terms so related changes are easy to find.
+# For a change in direction, name what replaced what. A short body can explain why.
 
-# A subject is usually enough. Add a short rationale if useful.
-
-# Leave a blank line before any trailers. Include only those that apply.
-# Checkpoint: where to resume safely and which checks passed
-# Turning-Point: previous approach -> new approach (why it changed)
-
-# git log --oneline --grep='^Checkpoint:'
-# git log --oneline --grep='^Turning-Point:'
+# feat(sync): detect edits by comparing timestamps
+# fix(sync): replace timestamp checks with content hashes
