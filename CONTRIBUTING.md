@@ -4,8 +4,12 @@ Contributions to this personal project are welcome.
 
 ## Issues
 
-- For substantial changes, open or update an issue using the [issue template](.github/ISSUE_TEMPLATE/change.md).
+- Use the [bug report](.github/ISSUE_TEMPLATE/bug.md) for unexpected behavior.
+- Use the [change proposal](.github/ISSUE_TEMPLATE/change.md) for features and improvements.
+- For substantial changes, open or update an issue before you start.
 - Record decisions in the issue and link any design documents.
+
+Reserve the `no-human-intervention` label for issues and pull requests created without human direction or review.
 
 ## Branches
 

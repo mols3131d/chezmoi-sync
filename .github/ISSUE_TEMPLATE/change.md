@@ -1,11 +1,11 @@
 ---
-name: Bug or enhancement
-about: Report a problem or propose a change.
+name: Feature or improvement
+about: Propose a new feature or an improvement to an existing one.
 ---
 
 ## Problem
 
-<!-- What happens now, and what should happen instead? -->
+<!-- What problem would this feature or improvement solve? -->
 
 ## Scope
 
