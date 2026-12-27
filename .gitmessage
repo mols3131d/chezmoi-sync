@@ -1,7 +1,2 @@
-# type(scope): concrete change
-# Describe one meaningful step in the subject. Scope is optional.
-# Reuse domain terms so related changes are easy to find.
-# For a change in direction, name what replaced what. A short body can explain why.
-
-# feat(sync): detect edits by comparing timestamps
-# fix(sync): replace timestamp checks with content hashes
+# In one short line, name what changed and why it matters.
+# Recheck files before writing to preserve concurrent edits.
