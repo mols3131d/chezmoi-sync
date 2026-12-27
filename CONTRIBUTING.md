@@ -4,10 +4,12 @@ Contributions to this personal project are welcome.
 
 ## Issues
 
-- Use the [bug report](.github/ISSUE_TEMPLATE/bug.md) for unexpected behavior.
-- Use the [change proposal](.github/ISSUE_TEMPLATE/change.md) for features and improvements.
+- Choose [Problem](.github/ISSUE_TEMPLATE/problem.md) when behavior differs from what you expected. You can report it without suggesting a fix.
+- Choose [Proposal](.github/ISSUE_TEMPLATE/proposal.md) when you have a change in mind.
+- Open a blank issue if neither fits.
+- Use `bug` for defects, `enhancement` for improvements, and `documentation` for documentation changes.
 - For substantial changes, open or update an issue before you start.
-- Record decisions in the issue and link any design documents.
+- Record decisions in the issue and link any design documents. Link related issues when useful.
 
 Reserve the `no-human-intervention` label for issues and pull requests created without human direction or review.
 
