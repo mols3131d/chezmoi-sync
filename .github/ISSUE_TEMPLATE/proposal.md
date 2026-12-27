@@ -1,6 +1,7 @@
 ---
 name: Proposal
 about: Suggest a change to the tool, workflow, or documentation.
+labels: proposal
 ---
 
 ## Description
@@ -13,7 +14,7 @@ about: Suggest a change to the tool, workflow, or documentation.
 
 ## Proposed Changes
 
-<!-- What would you change, and what would stay the same? -->
+<!-- List the changes and link directly to relevant files or lines. -->
 
 ## Alternatives (optional)
 

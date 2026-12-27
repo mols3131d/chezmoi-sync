@@ -1,13 +1,11 @@
 ## Description
 
-<!-- In one or two plain sentences, say what changed, who or what it affects, and how. -->
-
-<!-- Use Refs #N for related work or Closes #N if this PR completes the issue. -->
+<!-- In one or two sentences, say what changed and how it affects users or contributors. -->
 
 ## Changes
 
-<!-- Point reviewers to specific changes or trade-offs worth checking. -->
+<!-- List key changes. Link to relevant lines and mention related issues in context. -->
 
 ## Verification
 
-<!-- Which checks did you run, and what were the results? -->
+<!-- Use one bullet per check and result. Link directly to the run or include the command. -->

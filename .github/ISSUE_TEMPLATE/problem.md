@@ -1,6 +1,7 @@
 ---
 name: Problem
 about: Report a gap between expected and actual behavior.
+labels: problem
 ---
 
 ## Description
@@ -17,5 +18,6 @@ about: Report a gap between expected and actual behavior.
 
 ## Reproduction (optional)
 
-<!-- Give minimal steps, including the command and flags. Add OS and tool versions if useful.
+<!-- Number the steps. Include the command and flags, e.g. `chezmoi-sync sync --dry-run`.
+Add OS and tool versions if useful.
 Use a temporary home and synthetic files. Never use or share private dotfiles. -->
