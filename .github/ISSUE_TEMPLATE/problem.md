@@ -14,10 +14,9 @@ labels: problem
 
 ## Actual Behavior
 
-<!-- What happened instead? Redact secrets from commands, paths, and output. -->
+<!-- What happened instead? Redact secrets from commands, paths, and output. Collapse long logs. -->
 
 ## Reproduction (optional)
 
-<!-- Number the steps. Include the command and flags, e.g. `chezmoi-sync sync --dry-run`.
-Add OS and tool versions if useful.
+<!-- Number the steps with commands and flags. Add OS and tool versions if useful.
 Use a temporary home and synthetic files. Never use or share private dotfiles. -->

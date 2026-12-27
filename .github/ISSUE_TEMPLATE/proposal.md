@@ -14,8 +14,8 @@ labels: proposal
 
 ## Proposed Changes
 
-<!-- List the changes and link directly to relevant files or lines. -->
+<!-- List the changes and link to relevant files. -->
 
 ## Alternatives (optional)
 
-<!-- What other approaches did you consider, and what were the trade-offs? -->
+<!-- What trade-offs did you consider? -->

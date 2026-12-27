@@ -4,22 +4,13 @@ Contributions to this personal project are welcome.
 
 ## Issues
 
-- Choose [Problem](.github/ISSUE_TEMPLATE/problem.md) when behavior differs from what you expected. You can report it without suggesting a fix.
-- Choose [Proposal](.github/ISSUE_TEMPLATE/proposal.md) when you have a change in mind.
+- Check existing [problems](https://github.com/mols3131d/chezmoi-sync/labels/problem) and [proposals](https://github.com/mols3131d/chezmoi-sync/labels/proposal) before opening an issue.
+- Use [Problem](.github/ISSUE_TEMPLATE/problem.md) to report unexpected behavior or [Proposal](.github/ISSUE_TEMPLATE/proposal.md) to suggest a change.
 - Open a blank issue if neither fits.
 - For substantial changes, open or update an issue before you start.
 - Record decisions in the issue and link any design documents.
 
-The templates apply [`problem`](https://github.com/mols3131d/chezmoi-sync/labels/problem) or [`proposal`](https://github.com/mols3131d/chezmoi-sync/labels/proposal) automatically. Add `bug`, `enhancement`, or `documentation` manually when relevant.
-
 Reserve the `no-human-intervention` label for issues and pull requests created without human direction or review.
-
-## Writing issues and pull requests
-
-- Use GitHub’s labels, assignees, reviewers, and linked issues without repeating sidebar details in the text.
-- Link related issues and PRs in context. Type `#` followed by the number with no spaces or backticks. Use closing keywords like `Closes` only in a PR that resolves the issue on merge.
-- Use inline code for commands, flags, identifiers, and paths such as `chezmoi-sync status`, `--dry-run`, `PATH`, and `docs/DEVELOPMENT.md`.
-- Redact secrets before posting logs. For long output, put a fenced code block inside `<details>` with a short `<summary>`.
 
 ## Branches
 
@@ -38,8 +29,8 @@ Reserve the `no-human-intervention` label for issues and pull requests created w
 
 ## Pull Requests
 
-- Open a pull request against `main` with code or documentation changes to review.
-- Use the [pull request template](.github/pull_request_template.md).
+- Use the [pull request template](.github/pull_request_template.md) to open a PR against `main`.
+- Link related work in context. Use `Closes` only if merging the PR resolves the issue.
 
 ## Reviews
 

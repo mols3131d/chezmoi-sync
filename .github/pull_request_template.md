@@ -4,8 +4,8 @@
 
 ## Changes
 
-<!-- List key changes. Link to relevant lines and mention related issues in context. -->
+<!-- Highlight key changes with links to relevant lines. -->
 
 ## Verification
 
-<!-- Use one bullet per check and result. Link directly to the run or include the command. -->
+<!-- List checks and results with links to runs. -->
