@@ -19,7 +19,7 @@ Reserve the `no-human-intervention` label for issues and pull requests created w
 ## Commits
 
 - Group related changes and their tests in the same commit.
-- Follow the [commit message template](.gitmessage). To load it in your Git editor, run `git config --local commit.template .gitmessage` once per clone.
+- Write a short commit subject that explains what changed and why.
 
 ## Push
 
