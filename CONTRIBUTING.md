@@ -1,22 +1,44 @@
 # Contributing to chezmoi-sync
 
-chezmoi-sync is a personal project. Contributions are welcome.
+Contributions to this personal project are welcome.
 
-## Plan the change
+## Issues
 
-For substantive changes, open or update a GitHub issue. Describe the problem, scope and acceptance criteria. Record decisions in the issue. Keep detailed design discussions there or in versioned documentation linked from the issue.
+- For substantial changes, open or update an issue before you start.
+- Describe the problem, scope, and acceptance criteria. Record decisions in the issue and link any design documents.
 
-## Prepare a pull request
+## Branches
 
-1. Fork the repository if you need a place to push. Create a focused branch from the latest upstream `main`.
-2. Make the code or documentation changes. Run the [relevant checks](docs/DEVELOPMENT.md) and review the diff.
-3. Push your branch and open a pull request against `main`. Summarize what changed, why and how you verified it.
-4. Link related issues with `Refs #123`. Use `Closes #123` only when merging the pull request will complete the issue.
+- Create a branch from the latest upstream `main`. Fork the repository first if you need push access.
+- Keep each branch focused on one change. Use a descriptive name such as `fix/restore-preview`.
 
-## Respond to review
+## Commits
 
-Address feedback and check failures. Push updates to the same branch to keep the review in one pull request. After the maintainer merges it, update your local `main` and delete your branch.
+- Group related changes and their tests in the same commit.
+- Use a short, imperative subject such as `Show missing files in the restore preview`.
+
+## Push
+
+- Review the diff and run the [relevant checks](docs/DEVELOPMENT.md) before pushing.
+- Push to your working branch. Avoid direct pushes to `main` and force pushes to shared branches.
+
+## Pull Requests
+
+- Open a pull request against `main` with code or documentation changes to review.
+- Summarize what changed, why, and how you verified it.
+- Use `Refs #123` for related work. Use `Closes #123` only when merging completes the issue.
+
+## Reviews
+
+- Check the changes against the acceptance criteria. Flag regressions and missing tests.
+- Address feedback and failed checks, then push fixes to the same branch.
+
+## Merge
+
+- Leave merging to the maintainer once checks pass and review concerns are resolved.
+- After the merge, update your local `main` and delete the merged branch.
 
 ## License
 
-The project's original code uses the [Zero-Clause BSD license](LICENSE) (0BSD). Preserve third-party licenses and notices.
+- Contribute original code under the [Zero-Clause BSD license](LICENSE) (0BSD).
+- Preserve third-party licenses and notices.
