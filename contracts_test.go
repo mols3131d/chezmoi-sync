@@ -56,9 +56,14 @@ func TestSyncContracts(t *testing.T) {
 			r.plan(t, "review foo")
 		})
 	}
-	for _, tc := range []struct{ path, condition string }{
-		{"subdir/test", "stat (joinPath .chezmoi.homeDir \"subdir\")"},
-		{"example", "ne .chezmoi.command \"cat\""},
+	for _, tc := range []struct {
+		path, condition string
+		checked         bool
+		failure         string
+	}{
+		{"subdir/test", `stat (joinPath .chezmoi.homeDir "subdir")`, true, "changed since planning"},
+		{"example", `ne .chezmoi.command "cat"`, false, "inconsistent rendering"},
+		{"live", `and (eq .chezmoi.command "apply") (not (has "--dry-run" .chezmoi.args))`, true, ""},
 	} {
 		t.Run("F02 scanned rendering "+tc.path, func(t *testing.T) {
 			s := newSandbox(t, bin)
@@ -69,14 +74,14 @@ func TestSyncContracts(t *testing.T) {
 			watched := s.probe(t, "observe")
 			watched.env = append(watched.env, "TEST_SYNC_WATCH_TARGET="+filepath.Join(s.home, tc.path))
 			r := watched.json(t, "sync", "--apply")
-			if tc.path == "example" {
-				r.expect(t, false, "inconsistent rendering")
-			} else {
-				r.expect(t, true, "changed since planning")
-			}
 			if strings.Contains(watched.calls(t), "unscanned content") {
 				t.Error("apply wrote the blocked marker before verification")
 			}
+			var applied []string
+			if tc.failure == "" {
+				applied = []string{tc.path}
+			}
+			r.expect(t, tc.checked, tc.failure, applied...)
 			if data, err := os.ReadFile(filepath.Join(s.home, tc.path)); err == nil {
 				if string(data) != "safe" {
 					t.Error("unscanned output reached the destination")
@@ -86,6 +91,58 @@ func TestSyncContracts(t *testing.T) {
 			}
 		})
 	}
+	t.Run("template edited at home", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		const template = `{{ "original" }}`
+		save(t, s.src, "config.tmpl", template)
+		s.tool(t, "chezmoi", "apply")
+		before := s.entryState(t, "config")
+		if before == "" {
+			t.Fatal("missing initial template baseline")
+		}
+		save(t, s.home, "config", "local edit\n")
+
+		r := s.json(t, "sync", "--apply", "config")
+		r.expect(t, false, "review required")
+		r.plan(t, "review config")
+		checkFile(t, s.src, "config.tmpl", template)
+		wantMissing(t, s.src, "config")
+		checkFile(t, s.home, "config", "local edit\n")
+		if s.entryState(t, "config") != before {
+			t.Error("recorded a baseline for the unresolved template edit")
+		}
+	})
+	t.Run("selected capture under an exact directory", func(t *testing.T) {
+		requireReplacement(t)
+		s := newSandbox(t, bin)
+		s.baseline(t, "exact_cfg/a", "exact_cfg/b")
+		save(t, s.home, "cfg/a", "selected\n")
+		save(t, s.home, "cfg/b", marker)
+		save(t, s.src, "exact_cfg/b", "conflicting edit\n")
+		save(t, s.home, "cfg/new", "local only\n")
+		before := s.entryState(t, "cfg/b")
+		if before == "" || s.entryState(t, "cfg/new") != "" {
+			t.Fatal("expected a baseline for b and none for new")
+		}
+		s.json(t, "status", "cfg/a", "cfg/b").plan(t, "re-add cfg/a", "review cfg/b")
+
+		// Even a non-recursive chezmoi re-add of a single child can
+		// capture other files from an exact_ parent.
+		watched := s.probe(t, "observe")
+		watched.env = append(watched.env, "TEST_SYNC_WATCH_TARGET="+filepath.Join(s.src, "exact_cfg", "b"))
+		watched.json(t, "sync", "--apply", "cfg/a").expect(t, true, "", "cfg/a")
+		if strings.Contains(watched.calls(t), "unscanned content") {
+			t.Error("captured the unselected home edit before verification")
+		}
+		checkFile(t, s.src, "exact_cfg/a", "selected\n")
+		checkFile(t, s.src, "exact_cfg/b", "conflicting edit\n")
+		checkFile(t, s.home, "cfg/b", marker)
+		checkFile(t, s.home, "cfg/new", "local only\n")
+		wantMissing(t, s.src, "exact_cfg/new")
+		if s.entryState(t, "cfg/b") != before || s.entryState(t, "cfg/new") != "" {
+			t.Error("changed an unselected baseline")
+		}
+	})
 	for _, command := range []string{"update", "sync"} {
 		t.Run("F03 inherited Git environment "+command, func(t *testing.T) {
 			a, b := newSandbox(t, bin), newSandbox(t, bin)

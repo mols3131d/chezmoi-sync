@@ -19,14 +19,16 @@ func TestCaptureUmask(t *testing.T) {
 	bin := buildCLI(t)
 	for _, tc := range []struct {
 		name     string
+		source   string
 		process  int
 		config   string
 		original os.FileMode
 	}{
-		{"process", 0o077, "", 0o644},
-		{"configuration", 0o022, "umask = 63\n", 0o644},
-		{"stricter source", 0o022, "", 0o600},
-		{"recovery", 0o077, "umask = 63\n", 0o644},
+		{"process", "private_example", 0o077, "", 0o644},
+		{"configuration", "private_example", 0o022, "umask = 63\n", 0o644},
+		{"stricter source", "private_example", 0o022, "", 0o600},
+		{"preserve name", "example", 0o022, "umask = 63\n", 0o644},
+		{"recovery", "private_example", 0o077, "umask = 63\n", 0o644},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSandbox(t, bin)
@@ -36,8 +38,8 @@ func TestCaptureUmask(t *testing.T) {
 			if tc.config != "" {
 				save(t, s.home, ".config/chezmoi/chezmoi.toml", tc.config)
 			}
-			s.baseline(t, "private_example")
-			source := filepath.Join(s.src, "private_example")
+			s.baseline(t, tc.source)
+			source := filepath.Join(s.src, tc.source)
 			if err := os.Chmod(source, tc.original); err != nil {
 				t.Fatal(err)
 			}
@@ -52,7 +54,12 @@ func TestCaptureUmask(t *testing.T) {
 			} else {
 				s.json(t, "sync", "--apply", "example").expect(t, true, "", "example")
 			}
-			checkFile(t, s.src, "private_example", "private edit\n")
+			checkFile(t, s.src, tc.source, "private edit\n")
+			if tc.source == "example" {
+				// Restoring example alongside private_example would leave
+				// two source entries for the same home path.
+				wantMissing(t, s.src, "private_example")
+			}
 			if got := mode(t, source); got != 0o600 {
 				t.Fatalf("source mode %o, want 0600", got)
 			}
