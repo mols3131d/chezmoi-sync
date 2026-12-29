@@ -43,7 +43,7 @@ func TestInterruptedWriter(t *testing.T) {
 		t.Fatal("expected CLI termination")
 	}
 	checkFile(t, s.home, "a", "new\n")
-	s.json(t, "status").plan(t, "review a", "apply b")
+	s.mustStatus(t).plan(t, "review a", "apply b")
 	s.json(t, "sync", "--apply", "b").expect(t, false, "cannot lock sync state")
 	s.json(t, "recover", "--apply", "a").expect(t, false, "cannot lock sync state")
 	checkFile(t, s.home, "b", "before\n")
@@ -54,7 +54,7 @@ func TestInterruptedWriter(t *testing.T) {
 	s.json(t, "recover", "a").expect(t, true, "")
 	r := s.json(t, "recover", "--apply", "a")
 	r.expect(t, true, "")
-	s.json(t, "status").plan(t, "apply b")
+	s.mustStatus(t).plan(t, "apply b")
 }
 
 func TestRecovery(t *testing.T) {
@@ -135,7 +135,7 @@ func TestRecovery(t *testing.T) {
 			probe.json(t, "recover", "--apply", "config.ini").expect(t, true, "")
 			checkFile(t, s.src, "config.ini", tc.contents)
 			checkFile(t, s.home, "config.ini", tc.contents)
-			s.json(t, "status").plan(t)
+			s.mustStatus(t).plan(t)
 		})
 	}
 	t.Run("parent baseline failure", func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestRecovery(t *testing.T) {
 			t.Fatalf("missing parent recovery record: %+v", result)
 		}
 		s.json(t, "sync", "--apply", "new/item").expect(t, false, "recover")
-		s.json(t, "status").plan(t, "review new/item")
+		s.mustStatus(t).plan(t, "review new/item")
 		s.json(t, "recover", "--apply", "new/item").expect(t, false, "review")
 		save(t, s.src, "new/other", "sibling\n")
 		save(t, s.src, "unrelated", "separate\n")
@@ -198,7 +198,7 @@ func TestRecovery(t *testing.T) {
 		}
 		// Clearing the completed file must leave the other path protected.
 		s.json(t, "recover", "--apply", "b").expect(t, true, "")
-		status := s.json(t, "status", "a")
+		status := s.mustStatus(t, "a")
 		if len(status.Recovery) != 1 || status.Recovery[0].Path != "a" {
 			t.Fatalf("lost the recovery record for a: %+v", status)
 		}
@@ -218,14 +218,14 @@ func TestRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		status := s.json(t, "status")
+		status := s.mustStatus(t)
 		if len(status.Recovery) != 1 || status.Recovery[0].Path != "a" {
 			t.Fatalf("missing recovery: %+v", status)
 		}
 		status.plan(t, "review a")
 		s.json(t, "recover", "a").expect(t, true, "")
 		s.json(t, "recover", "--apply", "a").expect(t, true, "")
-		s.json(t, "status").plan(t)
+		s.mustStatus(t).plan(t)
 		wantMissing(t, s.src, "src")
 	})
 	t.Run("masked capture", func(t *testing.T) {
@@ -238,7 +238,7 @@ func TestRecovery(t *testing.T) {
 		s.json(t, "recover", "example").expect(t, true, "")
 		s.json(t, "recover", "--apply", "example").expect(t, true, "")
 		checkFile(t, s.src, "example", "private edit\n")
-		s.json(t, "status", "example").plan(t)
+		s.mustStatus(t, "example").plan(t)
 	})
 	t.Run("ignored directory", func(t *testing.T) {
 		s := newSandbox(t, bin)
@@ -251,7 +251,7 @@ func TestRecovery(t *testing.T) {
 		save(t, s.src, "ignored/.chezmoiexternal.toml", "invalid toml")
 		s.json(t, "recover", "a").expect(t, true, "")
 		s.json(t, "recover", "--apply", "a").expect(t, true, "")
-		s.json(t, "status", "a").plan(t)
+		s.mustStatus(t, "a").plan(t)
 	})
 	t.Run("ignored external backup", func(t *testing.T) {
 		s := newSandbox(t, bin)
@@ -266,7 +266,7 @@ func TestRecovery(t *testing.T) {
 		if !slices.Equal(result.Recovered, []string{"a"}) {
 			t.Fatal("backup prevented recovery")
 		}
-		s.json(t, "status", "a").plan(t)
+		s.mustStatus(t, "a").plan(t)
 	})
 	t.Run("earlier baseline invalidated", func(t *testing.T) {
 		requireReplacement(t)
@@ -282,7 +282,7 @@ func TestRecovery(t *testing.T) {
 		if !slices.Equal(r.Unverified, []string{"a"}) || len(r.Recovery) != 1 || r.Recovery[0].Path != "a" {
 			t.Fatalf("missing recovery for an invalidated earlier write: %+v", r)
 		}
-		s.json(t, "status").plan(t, "review a")
+		s.mustStatus(t).plan(t, "review a")
 		save(t, s.home, "a", "before\n")
 		s.json(t, "sync", "--apply").expect(t, false, "recover")
 		checkFile(t, s.home, "a", "before\n")
@@ -309,9 +309,9 @@ func TestRecovery(t *testing.T) {
 		save(t, s.home, "example", "second\n")
 		s.tool(t, "chezmoi", "destroy", "--force", "--", home)
 		s.json(t, "recover", "example").expect(t, true, "")
-		s.json(t, "status").plan(t, "review example")
+		s.mustStatus(t).plan(t, "review example")
 		s.json(t, "recover", "--apply", "example").expect(t, true, "")
-		s.json(t, "status").plan(t)
+		s.mustStatus(t).plan(t)
 		wantMissing(t, s.home, "example")
 		wantMissing(t, s.src, "example")
 	})
@@ -332,13 +332,13 @@ func TestRecovery(t *testing.T) {
 		if result.Error == "" || len(result.Recovered) != 0 || len(result.Recovery) != 1 {
 			t.Fatalf("accepted a change during recovery: %+v", result)
 		}
-		s.json(t, "status").plan(t, "review example")
+		s.mustStatus(t).plan(t, "review example")
 		// Manually reconcile a different result before a new recovery.
 		save(t, s.src, "private_example", "resolved\n")
 		s.tool(t, "chezmoi", "apply")
 		s.json(t, "recover", "--apply", "example").expect(t, true, "")
 		checkFile(t, s.home, "example", "resolved\n")
-		s.json(t, "status").plan(t)
+		s.mustStatus(t).plan(t)
 	})
 	t.Run("changed baseline during recovery", func(t *testing.T) {
 		requireReplacement(t)
@@ -356,7 +356,7 @@ func TestRecovery(t *testing.T) {
 		if r.Error == "" || len(r.Recovered) != 0 {
 			t.Fatalf("ignored a late baseline change: %+v", r)
 		}
-		s.json(t, "status").plan(t, "review example")
+		s.mustStatus(t).plan(t, "review example")
 	})
 	for _, direction := range []string{"apply", "re-add"} {
 		for _, edit := range []string{"home", "source"} {
@@ -377,8 +377,7 @@ func TestRecovery(t *testing.T) {
 				for _, dir := range []string{s.home, s.src} {
 					checkFile(t, dir, "example", "second\n")
 				}
-				status := s.json(t, "status")
-				status.expect(t, false, "")
+				status := s.mustStatus(t)
 				status.plan(t, "review example")
 				if len(status.Recovery) != 1 || status.Recovery[0].Path != "example" || status.Recovery[0].Action != direction {
 					t.Fatalf("missing recovery information: %+v", status)
@@ -402,7 +401,7 @@ func TestRecovery(t *testing.T) {
 				checkFile(t, s.home, "other", "before\n")
 				checkFile(t, s.home, "example", home)
 				checkFile(t, s.src, "example", source)
-				s.json(t, "status").plan(t, "review example", "apply other")
+				s.mustStatus(t).plan(t, "review example", "apply other")
 			})
 		}
 	}
@@ -424,7 +423,7 @@ func TestRecovery(t *testing.T) {
 			if strings.Count(probe.calls(t), "state set\n") != initial {
 				t.Fatal("recovery preview wrote state")
 			}
-			s.json(t, "status").plan(t, "review a", "apply b")
+			s.mustStatus(t).plan(t, "review a", "apply b")
 			recovered := probe.json(t, "recover", "--apply", "a")
 			recovered.expect(t, true, "")
 			if !slices.Equal(recovered.Recovered, []string{"a"}) {
@@ -434,7 +433,7 @@ func TestRecovery(t *testing.T) {
 				t.Fatalf("unexpected number of baseline writes: %d", got)
 			}
 			save(t, s.home, "a", "before\n")
-			s.json(t, "status").plan(t, "re-add a", "apply b")
+			s.mustStatus(t).plan(t, "re-add a", "apply b")
 			s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
 			checkFile(t, s.src, "a", "before\n")
 			checkFile(t, s.home, "b", "before\n")
@@ -453,7 +452,7 @@ func TestRecovery(t *testing.T) {
 			t.Fatalf("missing follow-up: %+v", r)
 		}
 		checkFile(t, s.home, "z", "include: before\n")
-		s.json(t, "status").plan(t, "apply z")
+		s.mustStatus(t).plan(t, "apply z")
 	})
 	t.Run("candidate changed after earlier write", func(t *testing.T) {
 		requireReplacement(t)
@@ -479,7 +478,7 @@ func TestRecovery(t *testing.T) {
 		s := newSandbox(t, bin)
 		s.baseline(t, "example")
 		save(t, s.home, "example", "after\n")
-		s.json(t, "status").plan(t, "re-add example")
+		s.mustStatus(t).plan(t, "re-add example")
 		s.json(t, "sync").expect(t, true, "")
 		if _, err := os.Lstat(filepath.Join(s.home, ".chezmoi-sync")); !os.IsNotExist(err) {
 			t.Fatal("preview created state")
@@ -517,7 +516,7 @@ func TestRewindInterruptedSync(t *testing.T) {
 		wantMissing(t, s.home, "a")
 		wantMissing(t, s.home, "b")
 	}
-	status := s.json(t, "status")
+	status := s.mustStatus(t)
 	status.plan(t, "apply a", "apply b")
 	if len(snapshotIDs(t, s)) != 0 || len(status.Recovery) != 0 {
 		t.Fatal("resolved interruption still pending")

@@ -255,6 +255,13 @@ func (s sandbox) jsonReport(t *testing.T, argv ...string) report {
 	return r
 }
 
+func (s sandbox) mustStatus(t *testing.T, paths ...string) report {
+	t.Helper()
+	r := s.json(t, append([]string{"status"}, paths...)...)
+	r.expect(t, false, "")
+	return r
+}
+
 func (r report) expect(t *testing.T, checked bool, failure string, applied ...string) {
 	t.Helper()
 	got := slices.Clone(r.Applied)

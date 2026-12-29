@@ -78,7 +78,7 @@ func TestRestore(t *testing.T) {
 			checkFile(t, s.home, "b", "before\n")
 			checkFile(t, edited, "a", "edited\n")
 			checkBaseline(t, s.entryState(t, "a"), original)
-			s.json(t, "status").plan(t, direction+" a")
+			s.mustStatus(t).plan(t, direction+" a")
 			wantMissing(t, s.home, ".chezmoi-sync/active")
 		})
 	}
@@ -136,7 +136,7 @@ func TestRestore(t *testing.T) {
 		if s.entryState(t, "cfg/a") != "" || s.entryState(t, "cfg") != "" {
 			t.Fatal("file or parent baseline not deleted")
 		}
-		s.json(t, "status", "cfg/a").plan(t, "apply cfg/a")
+		s.mustStatus(t, "cfg/a").plan(t, "apply cfg/a")
 	})
 	t.Run("preserve nonempty parent", func(t *testing.T) {
 		t.Parallel()
@@ -169,7 +169,7 @@ func TestRestore(t *testing.T) {
 		s.json(t, "restore", "active").expect(t, true, "")
 		s.json(t, "restore", "--apply", "active").expect(t, true, "")
 		checkFile(t, s.home, "a", "second\n")
-		s.json(t, "status").plan(t)
+		s.mustStatus(t).plan(t)
 		wantMissing(t, s.home, ".chezmoi-sync/active")
 	})
 	t.Run("retry interrupted restore by original ID", func(t *testing.T) {

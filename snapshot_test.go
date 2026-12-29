@@ -147,7 +147,7 @@ func TestSnapshotRetention(t *testing.T) {
 	s.json(t, "sync", "--apply").expect(t, false, "")
 	save(t, s.src, "a", "last\n")
 	s.json(t, "sync", "--dry-run").expect(t, true, "")
-	s.json(t, "status").plan(t, "apply a")
+	s.mustStatus(t).plan(t, "apply a")
 
 	// Even though a is present and selected, an unreadable create_ target
 	// truncates the full inventory needed for the recovery copy.
@@ -198,7 +198,7 @@ func TestSnapshotRetention(t *testing.T) {
 	s.json(t, "restore", "--apply", "--force", "3").expect(t, true, "")
 	checkFile(t, s.home, "a", "value 1\n")
 	checkFile(t, s.src, "a", "value 2\n")
-	s.json(t, "status").plan(t, "apply a")
+	s.mustStatus(t).plan(t, "apply a")
 }
 
 // A home path inside the checkout would let restoring an unselected entry
