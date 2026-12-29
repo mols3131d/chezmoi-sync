@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 
 	"github.com/mols3131d/chezmoi-sync/internal/syncer"
 )
@@ -156,34 +155,4 @@ func (o reportOptions) path(path string) string {
 		return path
 	}
 	return filepath.Join(o.destDir, filepath.FromSlash(path))
-}
-
-func printChanges(out io.Writer, r syncer.Report, opts reportOptions) {
-	details := opts.verbose || opts.command == "sync" || (opts.command == "status" && opts.targets == 1)
-	review := false
-	for _, item := range r.Changes {
-		fmt.Fprintf(out, "%s %s  %s", item.Status, opts.path(item.Path), item.Action)
-		if item.Action == "review" {
-			review = true
-		}
-		if item.Action == "review" || opts.verbose {
-			reason := item.Reason
-			if !details {
-				reason = strings.TrimSuffix(reason, "; inspect with chezmoi merge")
-			}
-			fmt.Fprintf(out, "  (%s)", reason)
-		}
-		fmt.Fprintln(out)
-	}
-	if !review {
-		return
-	}
-	switch {
-	case details:
-		fmt.Fprintln(out, "\nCompare the home and source files, resolve review items, then run 'chezmoi-sync status' again.")
-	case opts.targets > 0:
-		fmt.Fprintln(out, "\nAdd -v before the selected paths for review steps.")
-	default:
-		fmt.Fprintln(out, "\nRun 'chezmoi-sync status -v' for review steps.")
-	}
 }

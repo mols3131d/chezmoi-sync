@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,7 +22,8 @@ const (
 	manifestFile         = "manifest.json"
 	blobsDir             = "blobs"
 	snapshotVersion      = 2
-	maxRetainedSnapshots = 3
+	defaultSnapshotLimit = 3
+	snapshotLimitFile    = "snapshot-retention"
 
 	snapStatusInProgress = "in_progress"
 	snapStatusComplete   = "complete"
@@ -105,7 +107,30 @@ type snapshotHandle struct {
 	manifest  snapshotManifest
 }
 
+func readSnapshotLimit(dir *os.Root) (int, error) {
+	info, err := dir.Lstat(snapshotLimitFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return defaultSnapshotLimit, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 64 {
+		return 0, fmt.Errorf("%s/%s must be a regular file of at most 64 bytes", stateDir, snapshotLimitFile)
+	}
+	data, err := dir.ReadFile(snapshotLimitFile)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 31)
+	if err != nil || n == 0 {
+		return 0, fmt.Errorf("%s/%s must contain a decimal integer from 1 to 2147483647", stateDir, snapshotLimitFile)
+	}
+	return int(n), nil
+}
+
 type loadedSnapshot struct {
+	index    int // Newest complete snapshot is 1. Interrupted writes have no position.
 	dir      string
 	manifest snapshotManifest
 }
@@ -145,8 +170,13 @@ func loadSnapshots(stateRoot string) ([]loadedSnapshot, error) {
 		out = append(out, loadedSnapshot{dir: full, manifest: m})
 	}
 	slices.SortFunc(out, func(a, b loadedSnapshot) int { return cmp.Compare(b.manifest.Seq, a.manifest.Seq) })
-	for i := 1; i < len(out); i++ {
-		if out[i-1].manifest.Seq == out[i].manifest.Seq {
+	completed := 0
+	for i := range out {
+		if out[i].manifest.Status == snapStatusComplete {
+			completed++
+			out[i].index = completed
+		}
+		if i > 0 && out[i-1].manifest.Seq == out[i].manifest.Seq {
 			return nil, errors.New("duplicate snapshot sequence")
 		}
 	}
@@ -167,18 +197,12 @@ func inspectSnapshots(cfg config) ([]SnapshotInfo, string, error) {
 	}
 	var infos []SnapshotInfo
 	var interrupted string
-	completed := 0
 	for _, s := range snaps {
-		index := 0
-		if s.manifest.Status == snapStatusComplete {
-			completed++
-			if completed > maxRetainedSnapshots {
-				continue
-			}
-			index = completed
+		if s.index > cfg.journal.snapshotLimit {
+			continue
 		}
 		infos = append(infos, SnapshotInfo{
-			Index:     index,
+			Index:     s.index,
 			ID:        s.manifest.ID,
 			CreatedAt: s.manifest.CreatedAt,
 			Status:    s.manifest.Status,
@@ -376,7 +400,7 @@ func (h *snapshotHandle) complete(cfg config) error {
 	if err := writeManifestAtomic(h.dir, h.manifest); err != nil {
 		return err
 	}
-	return pruneSnapshots(h.stateRoot)
+	return pruneSnapshots(h.stateRoot, cfg.journal.snapshotLimit)
 }
 
 // Only a writer holding the sync lock cleans abandoned staging and retired
@@ -424,18 +448,16 @@ func (h *snapshotHandle) discard() error {
 	return catalog.RemoveAll(tmp)
 }
 
-func pruneSnapshots(stateRoot string) error {
+func pruneSnapshots(stateRoot string, limit int) error {
+	if limit < 1 {
+		return errors.New("invalid snapshot retention limit")
+	}
 	snaps, err := loadSnapshots(stateRoot)
 	if err != nil {
 		return err
 	}
-	completeCount := 0
 	for _, s := range snaps {
-		if s.manifest.Status != snapStatusComplete {
-			continue
-		}
-		completeCount++
-		if completeCount > maxRetainedSnapshots {
+		if s.index > limit {
 			if err := s.handle().discard(); err != nil {
 				return err
 			}

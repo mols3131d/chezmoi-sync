@@ -69,16 +69,15 @@ func resolveRestoreTarget(cfg config, selector string) (loadedSnapshot, bool, er
 	if err != nil {
 		return target, false, err
 	}
-	index := 0
 	for _, s := range snaps {
 		m := s.manifest
 		if m.Status == snapStatusInProgress && selector != m.ID {
 			return target, false, fmt.Errorf("unfinished sync; preview restore of %s first", m.ID)
 		}
-		if m.Status == snapStatusComplete {
-			index++
+		if s.index > cfg.journal.snapshotLimit {
+			continue
 		}
-		if m.ID == selector || (m.Status == snapStatusComplete && index <= maxRetainedSnapshots && selector == strconv.Itoa(index)) {
+		if m.ID == selector || (s.index > 0 && selector == strconv.Itoa(s.index)) {
 			target = s
 		}
 	}
