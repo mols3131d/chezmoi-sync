@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -359,14 +360,21 @@ func (c Client) writeFile(cfg config, item Change, result *Report) (err error) {
 		mode = r.SourceMode
 		before.ContentsSHA256, before.Mode = item.target, item.sourceMode
 	}
-	writer, err := prepareInstallation(work, cfg, item, data, mode, before)
+	path, root := item.writeTarget(), item.writeRoot(cfg)
+	applyPath := path
+	if runtime.GOOS == "windows" && before.ContentsSHA256 != "" {
+		applyPath, err = stageOriginal(work, path, before)
+		if err != nil {
+			return err
+		}
+	}
+	writer, err := prepareInstallation(work, applyPath, cfg, item, data, mode, before)
 	if err != nil {
 		return err
 	}
 	if err := c.recheckInstallation(cfg, item); err != nil {
 		return err
 	}
-	path, root := item.writeTarget(), item.writeRoot(cfg)
 	dir, err := openParent(root, filepath.Dir(path), item.parents)
 	if err != nil {
 		return err
@@ -382,7 +390,7 @@ func (c Client) writeFile(cfg config, item Change, result *Report) (err error) {
 	if err := item.parents.check(root); err != nil {
 		return err
 	}
-	err = c.installChecked(cfg, item, writer, dir, mode, guard)
+	err = c.installChecked(cfg, item, writer, applyPath, dir, mode, guard)
 	if err != nil {
 		result.Unverified = append(result.Unverified, item.Path)
 	}

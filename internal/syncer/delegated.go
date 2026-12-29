@@ -83,11 +83,32 @@ func captureIsolated(dir string, cfg config, item Change, scanned []byte) error 
 	return nil
 }
 
+// Windows chezmoi writes in place. Applying to the live file would either
+// fail against our open guard or require dropping protection for the write.
+// Give apply a copy of the planned original and its own conflict baseline.
+func stageOriginal(work, path string, before entry) (string, error) {
+	data, hash, err := readFile(path)
+	if err != nil {
+		return "", err
+	}
+	if hash != before.ContentsSHA256 {
+		return "", errChanged
+	}
+	parent := filepath.Join(work, "destination")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		return "", err
+	}
+	staged := filepath.Join(parent, filepath.Base(path))
+	if err := os.WriteFile(staged, data, before.Mode.Perm()); err != nil {
+		return "", err
+	}
+	return staged, nil
+}
+
 // Construct a literal one-file source. An executable entry starts with
 // 0777 permissions. Masking off its unwanted bits also represents modes
 // stricter than the process's default or the private_ attribute.
-func prepareInstallation(dir string, cfg config, item Change, data []byte, mode os.FileMode, before entry) (Client, error) {
-	path := item.writeTarget()
+func prepareInstallation(dir, path string, cfg config, item Change, data []byte, mode os.FileMode, before entry) (Client, error) {
 	name := filepath.Base(path)
 	// literal_ escapes prefixes but not the template suffix. Reject it
 	// before even asking dump to read a candidate.
@@ -270,7 +291,7 @@ func (c Client) applyLiteral(lock *os.File, path string) error {
 
 // From apply onward even a failed command may have written the file.
 // Retain its journal until the installed bytes and real baseline agree.
-func (c Client) installChecked(cfg config, item Change, writer Client, dir *os.Root, mode os.FileMode, guard *os.File) error {
+func (c Client) installChecked(cfg config, item Change, writer Client, applyPath string, dir *os.Root, mode os.FileMode, guard *os.File) error {
 	path := item.writeTarget()
 	var before os.FileInfo
 	if guard != nil {
@@ -283,11 +304,31 @@ func (c Client) installChecked(cfg config, item Change, writer Client, dir *os.R
 		}
 		before = info
 	}
-	if err := writer.applyLiteral(cfg.journal.lock, path); err != nil {
+	if err := writer.applyLiteral(cfg.journal.lock, applyPath); err != nil {
 		return err
 	}
 	if guard != nil {
 		if err := checkGuardedOriginal(guard, before); err != nil {
+			return err
+		}
+	}
+	if applyPath != path {
+		data, hash, err := readFile(applyPath)
+		if err != nil {
+			return err
+		}
+		if hash != cfg.journal.current.Expected.ContentsSHA256 {
+			return fmt.Errorf("private apply output: %w", errChanged)
+		}
+		if err := c.recheckInstallation(cfg, item); err != nil {
+			return err
+		}
+		name := filepath.Base(path)
+		current, err := dir.Lstat(name)
+		if err != nil || before == nil || !os.SameFile(before, current) {
+			return errChanged
+		}
+		if err := writeFileAtomic(dir, name, data, mode); err != nil {
 			return err
 		}
 	}

@@ -265,15 +265,17 @@ func (c Client) buildRestorePlan(cfg config, target snapshotManifest, blobDir st
 	// an earlier path. Missing parents themselves have a planned mkdir.
 	for _, a := range p.actions {
 		if a.Home != "" {
-			dir := filepath.Dir(filepath.Join(cfg.DestDir, a.Path))
-			if p.parents[dir] != nil {
-				if err := checkRestoreAccess(dir, a.Home); err != nil {
+			// Use the same slash-relative keys as the inventory. On Windows
+			// root.Name() can retain chezmoi's forward slashes while Join
+			// returns a native path. The root is always open and verified.
+			parent := filepath.ToSlash(filepath.Dir(a.Path))
+			if parent == "." || p.live.Dirs[parent].Present {
+				if err := checkRestoreAccess(filepath.Join(cfg.DestDir, parent), a.Home); err != nil {
 					return p, fmt.Errorf("%q: home parent: %w", a.Path, err)
 				}
 			} else {
 				// openParent opens the new directory for reading. Its
 				// owner also needs write and search access to add a child.
-				parent := filepath.ToSlash(filepath.Dir(a.Path))
 				d := target.Dirs[parent]
 				if !d.Present || (runtime.GOOS != "windows" && d.Mode.Perm()&0o700 != 0o700) {
 					return p, fmt.Errorf("%q: cannot create entry under planned parent %q with mode %04o", a.Path, parent, d.Mode.Perm())

@@ -26,7 +26,7 @@ func TestDelegatedApplyConflict(t *testing.T) {
 				}
 				old = entry{Type: "file", Mode: info.Mode().Perm(), ContentsSHA256: digest([]byte("before"))}
 			}
-			writer, err := prepareInstallation(t.TempDir(), cfg, item, []byte("proposal"), 0o600, old)
+			writer, err := prepareInstallation(t.TempDir(), target, cfg, item, []byte("proposal"), 0o600, old)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +84,7 @@ func TestDelegatedCaptureRollback(t *testing.T) {
 	before := entry{Type: "file", Mode: item.sourceMode, ContentsSHA256: item.target}
 	mode := cfg.journal.current.SourceMode
 	work := t.TempDir()
-	writer, err := prepareInstallation(work, cfg, item, []byte("checked"), mode, before)
+	writer, err := prepareInstallation(work, source, cfg, item, []byte("checked"), mode, before)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestDelegatedCaptureRollback(t *testing.T) {
 		t.Fatalf("expected one isolated source, got %v, %v", names, err)
 	}
 	put(t, filepath.Join(private.SourceDir, names[0].Name()), "unexpected")
-	err = f.installChecked(cfg, item, writer, cfg.checkout, mode, nil)
+	err = f.installChecked(cfg, item, writer, source, cfg.checkout, mode, nil)
 	if !errors.Is(err, errChanged) || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("expected a guarded rollback, got %v", err)
 	}

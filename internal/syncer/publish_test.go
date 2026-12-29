@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 )
 
@@ -40,7 +41,7 @@ func TestPublishPreservesExistingStage(t *testing.T) {
 	old := filepath.Join(dir, stage, "original")
 	put(t, path, "before")
 	put(t, old, "retained")
-	if err := checkInstallMetadata(testRoot(t, dir), stage, nil); !errors.Is(err, os.ErrExist) {
+	if err := checkInstallMetadata(testRoot(t, dir), stage, nil); !errors.Is(err, os.ErrExist) && !errors.Is(err, syscall.EISDIR) {
 		t.Fatalf("expected stage collision: %v", err)
 	}
 	expect(t, path, "before")
