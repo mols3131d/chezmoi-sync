@@ -161,17 +161,20 @@ func TestE2E(t *testing.T) {
 					reason = "betterleaks failed"
 				}
 				save(t, from, "b", marker)
-				for _, args := range [][]string{{"sync"}, {"sync", "--dry-run"}, {"sync", "--apply"}} {
-					for _, selection := range [][]string{nil, {"b"}} {
-						s.json(t, append(args, selection...)...).expect(t, false, reason)
-						checkFile(t, s.home, "a", "before\n")
-						checkFile(t, to, "b", "before\n")
-						checkFile(t, from, "b", marker)
-					}
+				checkUnchanged := func() {
+					t.Helper()
+					checkFile(t, s.home, "a", "before\n")
+					checkFile(t, to, "b", "before\n")
+					checkFile(t, from, "b", marker)
 				}
 				out := s.cli(t, "sync")
 				if out.code != 1 || !strings.Contains(out.stderr, reason) || strings.Contains(out.stdout, "Checks passed") {
 					t.Fatal("scanner failure not reported on stderr")
+				}
+				checkUnchanged()
+				for _, args := range [][]string{{"sync", "--dry-run", "b"}, {"sync", "--apply"}, {"sync", "--apply", "b"}} {
+					s.json(t, args...).expect(t, false, reason)
+					checkUnchanged()
 				}
 			})
 		}

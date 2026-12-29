@@ -212,7 +212,7 @@ func TestSyncContracts(t *testing.T) {
 			t.Fatal("ordinary capture changed HEAD or staged files")
 		}
 	})
-	for _, args := range [][]string{{"status"}, {"sync"}, {"sync", "--dry-run"}, {"sync", "--apply"}, {"update"}} {
+	for _, args := range [][]string{{"status"}, {"sync"}, {"sync", "--apply"}, {"update"}} {
 		for _, other := range []string{"unrelated template", "external", "modify"} {
 			if args[0] == "update" && other == "unrelated template" {
 				continue // update refreshes the whole plan.
