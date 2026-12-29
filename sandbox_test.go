@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -33,6 +34,13 @@ func executable(name string) string {
 	return name
 }
 
+// TestMain owns the binary until all parallel subtests have finished.
+var sharedCLI struct {
+	once sync.Once
+	dir  string
+	err  error
+}
+
 func buildCLI(t *testing.T) string {
 	t.Helper()
 	if testing.Short() {
@@ -43,13 +51,22 @@ func buildCLI(t *testing.T) string {
 			t.Fatalf("install %s or use -short: %v", name, err)
 		}
 	}
-	bin := filepath.Join(t.TempDir(), executable("chezmoi-sync"))
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, ".")
-	cancelTree(cmd)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
+	sharedCLI.once.Do(func() {
+		sharedCLI.dir, sharedCLI.err = os.MkdirTemp("", "chezmoi-sync-test-*")
+		if sharedCLI.err != nil {
+			return
+		}
+		bin := filepath.Join(sharedCLI.dir, executable("chezmoi-sync"))
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, ".")
+		cancelTree(cmd)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			sharedCLI.err = fmt.Errorf("%w\n%s", err, out)
+		}
+	})
+	if sharedCLI.err != nil {
+		t.Fatalf("build CLI: %v", sharedCLI.err)
 	}
-	return bin
+	return filepath.Join(sharedCLI.dir, executable("chezmoi-sync"))
 }
 
 type sandbox struct {

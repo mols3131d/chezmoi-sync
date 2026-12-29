@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +19,23 @@ func TestMain(m *testing.M) {
 	if real := os.Getenv("TEST_SYNC_REAL_CHEZMOI"); real != "" && name == "chezmoi" {
 		os.Exit(intercept(real, os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if sharedCLI.dir != "" {
+		err := os.RemoveAll(sharedCLI.dir)
+		// Like testing.T.TempDir, allow transient Windows file locks to clear.
+		if runtime.GOOS == "windows" && err != nil {
+			deadline := time.Now().Add(2 * time.Second)
+			for err != nil && time.Now().Before(deadline) {
+				time.Sleep(50 * time.Millisecond)
+				err = os.RemoveAll(sharedCLI.dir)
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "remove test CLI:", err)
+			code = 1
+		}
+	}
+	os.Exit(code)
 }
 
 func (s sandbox) probe(t *testing.T, mode string) sandbox {
