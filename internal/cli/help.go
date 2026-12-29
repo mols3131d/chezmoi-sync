@@ -95,7 +95,7 @@ Examples
 	"restore": `chezmoi-sync restore [--dry-run | --apply [--force]] [--json] <1|2|3|id|active>
 
 Preview all local home, source and baseline changes. Position 1 is the
-newest completed snapshot. Use status to list snapshots. The preview
+newest completed snapshot. Use 'status -v' to list snapshots. The preview
 records the chosen ID and current state. Run --apply only after review.
 If later edits would be lost, --force is also required. A new sync or
 a changed file requires a fresh preview even with --force.
