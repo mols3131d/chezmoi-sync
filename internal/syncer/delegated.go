@@ -312,7 +312,8 @@ func (c Client) installChecked(cfg config, item Change, writer Client, applyPath
 			return err
 		}
 	}
-	if applyPath != path {
+	// chezmoi returns slash-separated paths even on Windows.
+	if filepath.Clean(applyPath) != filepath.Clean(path) {
 		data, hash, err := readFile(applyPath)
 		if err != nil {
 			return err

@@ -52,6 +52,11 @@ func TestDelegatedApplyConflict(t *testing.T) {
 }
 
 func TestDelegatedCaptureRollback(t *testing.T) {
+	t.Run("live", func(t *testing.T) { checkCaptureMismatch(t, false) })
+	t.Run("private", func(t *testing.T) { checkCaptureMismatch(t, true) })
+}
+
+func checkCaptureMismatch(t *testing.T, staged bool) {
 	f := setup(t)
 	f.baseline(t, "example")
 	home, source := filepath.Join(f.dest, "example"), filepath.Join(f.src, "example")
@@ -84,7 +89,14 @@ func TestDelegatedCaptureRollback(t *testing.T) {
 	before := entry{Type: "file", Mode: item.sourceMode, ContentsSHA256: item.target}
 	mode := cfg.journal.current.SourceMode
 	work := t.TempDir()
-	writer, err := prepareInstallation(work, source, cfg, item, []byte("checked"), mode, before)
+	applyPath := source
+	if staged {
+		applyPath, err = stageOriginal(work, source, before)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer, err := prepareInstallation(work, applyPath, cfg, item, []byte("checked"), mode, before)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,14 +110,23 @@ func TestDelegatedCaptureRollback(t *testing.T) {
 		t.Fatalf("expected one isolated source, got %v, %v", names, err)
 	}
 	put(t, filepath.Join(private.SourceDir, names[0].Name()), "unexpected")
-	err = f.installChecked(cfg, item, writer, source, cfg.checkout, mode, nil)
-	if !errors.Is(err, errChanged) || !strings.Contains(err.Error(), "rolled back") {
-		t.Fatalf("expected a guarded rollback, got %v", err)
+	err = f.installChecked(cfg, item, writer, applyPath, cfg.checkout, mode, nil)
+	want := "rolled back"
+	if staged {
+		want = "private apply output"
+		expect(t, applyPath, "unexpected")
+	}
+	if !errors.Is(err, errChanged) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("expected %q, got %v", want, err)
 	}
 	expect(t, source, "original\n")
 	expect(t, home, "checked")
 	if err := f.checkBaseline(home, *item.base); err != nil {
 		t.Fatal(err)
+	}
+
+	if staged {
+		return
 	}
 
 	// The private state still identifies the unexpected output. A later
