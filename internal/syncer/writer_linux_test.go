@@ -52,8 +52,71 @@ func TestPublishRefusesInheritedACL(t *testing.T) {
 	expect(t, path, "before")
 }
 
+// Probe the idle file before opening a competing writer. Checking the
+// result of installGuard itself would let a missing lease pass unnoticed.
+func supportsReadLease(t *testing.T, path string) bool {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var fs unix.Statfs_t
+	if err := unix.Fstatfs(int(f.Fd()), &fs); err != nil {
+		t.Fatal(err)
+	}
+	if fs.Type == unix.V9FS_MAGIC {
+		return false // A guest lease cannot exclude host writers on WSL.
+	}
+	_, err = unix.FcntlInt(f.Fd(), unix.F_SETLEASE, unix.F_RDLCK)
+	switch err {
+	case nil:
+		return true
+	case unix.EOPNOTSUPP, unix.EINVAL, unix.ENOSYS, unix.EPERM:
+		return false
+	default:
+		t.Fatalf("probe read lease on idle file: %v", err)
+		return false
+	}
+}
+
+func TestInstallGuardReadLease(t *testing.T) {
+	dir := t.TempDir()
+	root := testRoot(t, dir)
+	path := filepath.Join(dir, "file")
+	put(t, path, "before")
+	supported := supportsReadLease(t, path)
+	before := entry{Type: "file", ContentsSHA256: digest([]byte("before")), Mode: 0o600}
+	guard, err := installGuard(root, path, before, "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if guard != nil {
+		lease, err := unix.FcntlInt(guard.Fd(), unix.F_GETLEASE, 0)
+		guard.Close()
+		if err != nil || lease != unix.F_RDLCK {
+			t.Fatalf("expected a read lease, got %d (%v)", lease, err)
+		}
+	}
+	if (guard != nil) != supported {
+		t.Fatalf("read lease supported=%t, guard present=%t", supported, guard != nil)
+	}
+
+	// Falling back without a lease must not bypass the mode check.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkGuard(t, root, path, 0o600); !errors.Is(err, errChanged) {
+		t.Fatalf("missed permission change: %v", err)
+	}
+	expect(t, path, "before")
+}
+
 func openTestWriter(t *testing.T, path string) *os.File {
 	t.Helper()
+	if !supportsReadLease(t, path) {
+		t.Skip("writer exclusion requires a Linux read lease")
+	}
 	editor, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +252,9 @@ func TestWriterGuardAfterRead(t *testing.T) {
 			dir := t.TempDir()
 			root := testRoot(t, dir)
 			put(t, filepath.Join(dir, "file"), "before")
+			if !supportsReadLease(t, filepath.Join(dir, "file")) {
+				t.Skip("guard revalidation requires a Linux read lease")
+			}
 
 			if err := root.Chmod("file", 0o644); err != nil {
 				t.Fatal(err)

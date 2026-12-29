@@ -10,6 +10,32 @@ import (
 	"testing"
 )
 
+// Verify what the real CLI asks the user to approve, including changes
+// outside the original sync selection. Action order is immaterial.
+func (s sandbox) previewRestore(t *testing.T, selector string, want ...restoreAction) string {
+	t.Helper()
+	r := s.json(t, "restore", selector)
+	r.expect(t, true, "")
+	if r.RestoreID == "" || r.RestoreApplied {
+		t.Fatalf("expected a preview with a snapshot ID, got %+v", r)
+	}
+	var later []string
+	for _, action := range want {
+		if !slices.Contains(r.Restore, action) {
+			t.Errorf("missing restore action %+v in %+v", action, r.Restore)
+		}
+		if action.LaterEdit {
+			later = append(later, action.Path)
+		}
+	}
+	slices.Sort(later)
+	slices.Sort(r.LaterEdits)
+	if len(r.Restore) != len(want) || !slices.Equal(r.LaterEdits, later) {
+		t.Errorf("want actions %+v and later edits %v, got %+v and %v", want, later, r.Restore, r.LaterEdits)
+	}
+	return r.RestoreID
+}
+
 func TestRestore(t *testing.T) {
 	bin := buildCLI(t)
 	for _, direction := range []string{"apply", "re-add"} {
@@ -26,24 +52,21 @@ func TestRestore(t *testing.T) {
 			save(t, edited, "a", "edited\n")
 			s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
 			save(t, s.home, "b", "later\n")
-			var p struct {
-				ID    string   `json:"restore_id"`
-				Later []string `json:"later_edits"`
+			a := restoreAction{Path: "a", Home: "replace", Baseline: "set"}
+			if direction == "re-add" {
+				a.Home, a.Source = "", "replace"
 			}
-			preview := s.cli(t, "restore", "--json", "1")
-			if preview.code != 0 || json.Unmarshal([]byte(preview.stdout), &p) != nil || p.ID == "" || !slices.Equal(p.Later, []string{"b"}) {
-				t.Fatalf("missing restore target or unselected edit: %s", preview.stdout)
-			}
-			s.json(t, "restore", "--apply", p.ID).expect(t, true, "later edits")
+			id := s.previewRestore(t, "1", a, restoreAction{Path: "b", Home: "replace", LaterEdit: true})
+			s.json(t, "restore", "--apply", id).expect(t, true, "later edits")
 			checkFile(t, s.home, "b", "later\n")
 			save(t, s.home, "b", "after preview\n")
-			s.json(t, "restore", "--apply", "--force", p.ID).expect(t, false, "changed after restore preview")
+			s.json(t, "restore", "--apply", "--force", id).expect(t, false, "changed after restore preview")
 			checkFile(t, s.home, "a", "edited\n")
 			checkFile(t, s.src, "a", "edited\n")
 			checkFile(t, s.home, "b", "after preview\n")
 			wantMissing(t, s.home, ".chezmoi-sync/active")
-			s.json(t, "restore", p.ID).expect(t, true, "")
-			s.json(t, "restore", "--apply", "--force", p.ID).expect(t, true, "")
+			s.json(t, "restore", id).expect(t, true, "")
+			s.json(t, "restore", "--apply", "--force", id).expect(t, true, "")
 			checkFile(t, s.home, "b", "before\n")
 			checkFile(t, edited, "a", "edited\n")
 			// get-bucket sorts JSON keys differently from state get.
@@ -55,6 +78,30 @@ func TestRestore(t *testing.T) {
 			wantMissing(t, s.home, ".chezmoi-sync/active")
 		})
 	}
+	t.Run("unselected source edit", func(t *testing.T) {
+		t.Parallel()
+		s := newSandbox(t, bin)
+		s.baseline(t, "b")
+		save(t, s.src, "a", "new\n")
+		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
+		save(t, s.src, "b", "later\n")
+		baseA, baseB := s.entryState(t, "a"), s.entryState(t, "b")
+		id := s.previewRestore(t, "1",
+			restoreAction{Path: "a", Home: "remove", Baseline: "delete"},
+			restoreAction{Path: "b", Source: "replace", LaterEdit: true})
+		s.json(t, "restore", "--apply", id).expect(t, true, "later edits")
+		checkFile(t, s.src, "b", "later\n")
+		checkFile(t, s.home, "b", "before\n")
+		checkFile(t, s.home, "a", "new\n")
+		checkFile(t, s.src, "a", "new\n")
+		if s.entryState(t, "a") != baseA || s.entryState(t, "b") != baseB {
+			t.Fatal("refused restore changed a baseline")
+		}
+		wantMissing(t, s.home, ".chezmoi-sync/active")
+		s.json(t, "restore", "--apply", "--force", id).expect(t, true, "")
+		checkFile(t, s.src, "b", "before\n")
+		wantMissing(t, s.home, "a")
+	})
 	t.Run("rotation and standalone restore", func(t *testing.T) {
 		requireReplacement(t)
 		t.Parallel()
@@ -71,7 +118,9 @@ func TestRestore(t *testing.T) {
 		checkFile(t, s.home, "cfg/a", "second\n")
 		save(t, s.src, "new", "not captured\n")
 		save(t, s.home, "other", "unmanaged\n")
-		s.json(t, "restore", "2").expect(t, true, "")
+		s.previewRestore(t, "2",
+			restoreAction{Path: "cfg", Home: "rmdir-if-empty", Baseline: "delete"},
+			restoreAction{Path: "cfg/a", Home: "remove", Source: "replace", Baseline: "delete", LaterEdit: true})
 		s.json(t, "restore", "--apply", "--force", "2").expect(t, true, "")
 		wantMissing(t, s.home, "cfg")
 		checkFile(t, s.src, "cfg/a", "first\n")
@@ -141,7 +190,7 @@ func TestRestore(t *testing.T) {
 		if err := os.Remove(filepath.Join(s.src, ".chezmoiexternal.toml")); err != nil {
 			t.Fatal(err)
 		}
-		s.json(t, "restore", "1").expect(t, true, "")
+		s.previewRestore(t, "1", restoreAction{Path: ".a", Home: "remove", Source: "create", Baseline: "delete", LaterEdit: true})
 		s.json(t, "restore", "--apply", "--force", "1").expect(t, true, "")
 		checkFile(t, s.src, "dot_a", "first\n")
 		wantMissing(t, s.home, ".a")

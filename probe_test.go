@@ -162,7 +162,7 @@ func intercept(real string, args []string) int {
 		}
 	}
 	if mode == "edit" && command == "re-add" {
-		// Simulate an editor's atomic save after the CLI's final check.
+		// Simulate an editor's atomic save during the preflight re-add.
 		if err := os.Rename(log+".edit", os.Getenv("TEST_SYNC_EDIT_TARGET")); err != nil {
 			panic(err)
 		}
@@ -174,6 +174,28 @@ func intercept(real string, args []string) int {
 			return e.ExitCode()
 		}
 		panic(err)
+	}
+	if mode == "corrupt-capture" && command == "re-add" && private && !slices.Contains(args, "--dry-run") {
+		// Only alter the real command's output. re-add may change its name.
+		for _, arg := range args {
+			src, ok := strings.CutPrefix(arg, "--source=")
+			if !ok {
+				continue
+			}
+			files, err := os.ReadDir(src)
+			if err != nil || len(files) != 1 || !files[0].Type().IsRegular() {
+				panic("expected one private source file")
+			}
+			path := filepath.Join(src, files[0].Name())
+			if data, err := os.ReadFile(path); err != nil || string(data) != "edited\n" {
+				panic("private re-add did not capture the home edit")
+			}
+			if err := os.WriteFile(path, []byte(marker), 0o600); err != nil {
+				panic(err)
+			}
+			record("corrupted private capture")
+			break
+		}
 	}
 	if mode == "remap" && (command == "re-add" || command == "apply") && slices.Contains(args, "--dry-run") {
 		if err := os.WriteFile(filepath.Join(os.Getenv("TEST_SYNC_SOURCE"), ".chezmoiroot"), []byte("second\n"), 0o600); err != nil {

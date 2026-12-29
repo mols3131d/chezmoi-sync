@@ -196,6 +196,16 @@ func TestSnapshotRetention(t *testing.T) {
 			t.Errorf("unexpected snapshot order: %v", result.Snapshots)
 		}
 	}
+
+	// Slot 3 now represents the instant before the second write.
+	id := s.previewRestore(t, "3", restoreAction{Path: "a", Home: "replace", Source: "replace", Baseline: "set", LaterEdit: true})
+	if id != previous[1] {
+		t.Fatalf("slot 3 selected %q, want %q", id, previous[1])
+	}
+	s.json(t, "restore", "--apply", "--force", "3").expect(t, true, "")
+	checkFile(t, s.home, "a", "value 1\n")
+	checkFile(t, s.src, "a", "value 2\n")
+	s.json(t, "status").plan(t, "apply a")
 }
 
 // A home path inside the checkout would let restoring an unselected entry

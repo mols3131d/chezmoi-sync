@@ -491,7 +491,10 @@ func TestRecovery(t *testing.T) {
 // the checked result with recover or rewind the entire interrupted batch.
 func TestRewindInterruptedSync(t *testing.T) {
 	s := newSandbox(t, buildCLI(t))
-	s.baseline(t, "a", "b")
+	// On platforms without replacement support both writes must be creates.
+	if supportsReplacement {
+		s.baseline(t, "a", "b")
+	}
 	save(t, s.src, "a", "after\n")
 	save(t, s.src, "b", "later\n")
 	r := s.probe(t, "fail-state").json(t, "sync", "--apply", "a")
@@ -506,9 +509,14 @@ func TestRewindInterruptedSync(t *testing.T) {
 	s.json(t, "restore", id).expect(t, true, "")
 	checkFile(t, s.home, "a", "after\n")
 	s.json(t, "restore", "--apply", id).expect(t, true, "")
-	checkFile(t, s.home, "a", "before\n")
 	checkFile(t, s.src, "a", "after\n")
-	checkFile(t, s.home, "b", "before\n")
+	if supportsReplacement {
+		checkFile(t, s.home, "a", "before\n")
+		checkFile(t, s.home, "b", "before\n")
+	} else {
+		wantMissing(t, s.home, "a")
+		wantMissing(t, s.home, "b")
+	}
 	status := s.json(t, "status")
 	status.plan(t, "apply a", "apply b")
 	if len(snapshotIDs(t, s)) != 0 || len(status.Recovery) != 0 {
@@ -519,7 +527,7 @@ func TestRewindInterruptedSync(t *testing.T) {
 
 func TestRecoverPreservesLaterEdits(t *testing.T) {
 	s := newSandbox(t, buildCLI(t))
-	s.baseline(t, "a", "b")
+	s.baseline(t, "b")
 	save(t, s.src, "a", "after\n")
 	s.probe(t, "fail-state").json(t, "sync", "--apply", "a").expect(t, true, "chezmoi state")
 	save(t, s.home, "b", "edited while interrupted\n")
