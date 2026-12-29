@@ -27,7 +27,11 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	asJSON := flags.Bool("json", false, "print JSON")
 	write := flags.Bool("apply", false, "write checked files")
 	dry := flags.Bool("dry-run", false, "check only")
-	var force bool
+	var force, verbose bool
+	if args[0] == "status" {
+		flags.BoolVar(&verbose, "v", false, "show details")
+		flags.BoolVar(&verbose, "verbose", false, "show details")
+	}
 	if args[0] == "restore" {
 		flags.BoolVar(&force, "force", false, "discard previewed later edits")
 	}
@@ -50,7 +54,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	} else {
-		printReport(stdout, stderr, result)
+		printReport(stdout, stderr, result, reportOptions{
+			command: args[0], targets: flags.NArg(), verbose: verbose,
+		})
 	}
 	if err != nil {
 		return 1
@@ -58,14 +64,15 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func printReport(stdout, stderr io.Writer, r syncer.Report) {
-	if g := r.Git; g != nil {
+func printReport(stdout, stderr io.Writer, r syncer.Report, opts reportOptions) {
+	if g := r.Git; g != nil && (opts.verbose || g.Conflicted || g.Behind > 0) {
 		fmt.Fprintf(stdout, "git: upstream=%t (cached) ahead=%d behind=%d dirty=%t conflicted=%t\n", g.Upstream, g.Ahead, g.Behind, g.Dirty, g.Conflicted)
 	}
-	for _, item := range r.Changes {
-		fmt.Fprintf(stdout, "%s  %-7s  %s  (%s)\n", item.Status, item.Action, item.Path, item.Reason)
-	}
+	printChanges(stdout, r, opts)
 	for _, snap := range r.Snapshots {
+		if !opts.verbose && snap.Status == "complete" {
+			continue
+		}
 		position := ""
 		if snap.Index > 0 {
 			position = fmt.Sprintf("%d ", snap.Index)
@@ -116,7 +123,9 @@ func printReport(stdout, stderr io.Writer, r syncer.Report) {
 	} else if r.Checked && len(r.Recovery) > 0 {
 		fmt.Fprintln(stdout, "Recovery checks passed. Run recover --apply with the same path to confirm.")
 	} else if len(r.Changes) == 0 {
-		fmt.Fprintln(stdout, "No pending file changes.")
+		if opts.command != "status" || opts.verbose {
+			fmt.Fprintln(stdout, "No pending file changes.")
+		}
 	} else if r.Checked && len(r.Applied) == 0 {
 		fmt.Fprintln(stdout, "Checks passed. To write, use --apply with the same selection.")
 	}

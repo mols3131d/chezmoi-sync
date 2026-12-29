@@ -27,6 +27,7 @@ Omitting paths on `sync` selects all pending changes. Put options before paths o
 | --- | --- |
 | `chezmoi-sync --help` | List commands. |
 | `chezmoi-sync help <command>` | Show options and examples for one command. |
+| `chezmoi-sync status -v` or `--verbose` | Show review steps, Git details and available snapshots. |
 | `chezmoi-sync status <path>` | Inspect one managed file. |
 | `chezmoi-sync status --json` | Read the change plan as JSON. |
 | `chezmoi-sync sync --dry-run --json` | Read the preview and check results as JSON. |
@@ -46,6 +47,10 @@ Omitting paths on `sync` selects all pending changes. Put options before paths o
 ## Review a home edit to a rendered template
 
 When `status` reports a home edit to a template, sync leaves the home file, source template and baseline unchanged. The `MM` code alone can also indicate a conflict. Check the review reason first.
+
+Use `chezmoi-sync status -v` or select one file with `chezmoi-sync status PATH`. A sync preview or write blocked by the edit also shows the verified template path relative to the working tree and commands for the home file. The commands use POSIX quoting on Unix and PowerShell quoting on Windows. If the mapping or rendering cannot be confirmed, inspect it manually.
+
+To preview a different pending change, select just that file. For example, if `.bashrc` is marked `apply` or `re-add`, run `chezmoi-sync sync --dry-run -- .bashrc` to check it separately. Omitting the path would include the blocked template.
 
 For example, if you edited `~/.gitconfig` in a POSIX shell, use the home path for each command.
 
