@@ -27,6 +27,7 @@ Omitting paths on `sync` selects all pending changes. Put options before paths o
 | --- | --- |
 | `chezmoi-sync --help` | List commands. |
 | `chezmoi-sync help <command>` | Show options and examples for one command. |
+| `chezmoi-sync status -v` or `--verbose` | Show review steps, Git details and available snapshots. |
 | `chezmoi-sync status <path>` | Inspect one managed file. |
 | `chezmoi-sync status --json` | Read the change plan as JSON. |
 | `chezmoi-sync sync --dry-run --json` | Read the preview and check results as JSON. |
@@ -42,6 +43,20 @@ Omitting paths on `sync` selects all pending changes. Put options before paths o
 - Review a blank home edit before capturing it. An ordinary source containing only whitespace tells chezmoi to remove the destination. Use the `empty_` attribute on the source if you intend to keep the file.
 - In a sync report, `checked` indicates preflight success. `applied` lists verified writes. `unverified` lists writes needing inspection, including templates invalidated by later writes. `failed` identifies an attempted file that was not installed. `skipped` lists later paths that were never attempted.
 - After writing, a full sync checks for additional changes such as a previously clean template with a changed input. It lists these in `remaining` and exits with an error so you can review them. An explicit selection stays within its original scope. If the final status check fails, the report moves writes to `unverified` and retains any other pending changes already observed. Inspect the paths again after resolving the error.
+
+## Review a home edit to a rendered template
+
+When `status` reports a home edit to a template, sync leaves the home file, source template and baseline unchanged. The `MM` code alone can also indicate a conflict. Check the review reason first.
+
+Use `chezmoi-sync status -v` or select one file with `chezmoi-sync status PATH`. A sync preview or write blocked by the edit also shows the verified template path relative to the working tree and commands for the home file. The commands use POSIX quoting on Unix and PowerShell quoting on Windows. If the mapping or rendering cannot be confirmed, inspect it manually.
+
+To preview a different pending change, select just that file. For example, if `.bashrc` is marked `apply` or `re-add`, run `chezmoi-sync sync --dry-run -- .bashrc` to check it separately. Omitting the path would include the blocked template.
+
+For example, if you edited `~/.gitconfig` in a POSIX shell, use the home path for each command.
+
+1. Find the template with `chezmoi source-path -- ~/.gitconfig`.
+2. Run `chezmoi diff --reverse -- ~/.gitconfig` to see your edits against the rendered output.
+3. To keep an edit, use `chezmoi edit --apply=false --watch=false -- ~/.gitconfig` to update the template without applying it on save or exit. Run the diff again to check the result.
 
 ## Restore the full local inventory
 

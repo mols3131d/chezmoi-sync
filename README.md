@@ -24,7 +24,7 @@ On Linux, a file with special permission bits, user extended attributes, a POSIX
 
 Every write sync saves the entire local managed inventory, even if you select just one file. The last three completed snapshots can contain plaintext secrets. Keep the destination’s private `.chezmoi-sync` directory out of version control and restrict access to your account.
 
-Run `chezmoi-sync status` to list snapshots and `chezmoi-sync restore 1` to preview the newest one. Check **both** home and source changes, including edits to unselected files. To confirm, use `chezmoi-sync restore --apply 1`. If the preview warns about later edits, save anything you want to keep before adding `--force`. Changes since the preview require a new preview.
+Run `chezmoi-sync status -v` to list snapshots and `chezmoi-sync restore 1` to preview the newest one. Check **both** home and source changes, including edits to unselected files. To confirm, use `chezmoi-sync restore --apply 1`. If the preview warns about later edits, save anything you want to keep before adding `--force`. Changes since the preview require a new preview.
 
 If a sync stops, earlier files may already be updated. Run `chezmoi-sync status` and inspect any unfinished path with `chezmoi-sync recover PATH`. After reviewing both files and any retained original, use `chezmoi-sync recover --apply PATH` to confirm or repair the baseline. Recovery leaves file contents untouched.
 

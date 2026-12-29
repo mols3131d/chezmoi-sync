@@ -126,7 +126,7 @@ func TestPrintReport(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, diag bytes.Buffer
-			printReport(&out, &diag, tc.report)
+			printReport(&out, &diag, tc.report, reportOptions{verbose: true})
 			for _, fragment := range tc.want {
 				if !strings.Contains(out.String(), fragment) {
 					t.Errorf("missing %q in %q", fragment, out.String())

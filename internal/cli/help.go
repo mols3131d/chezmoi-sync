@@ -28,7 +28,7 @@ const paths = `Paths
   Put options before paths. Omit paths to select all pending changes.`
 
 var commandHelp = map[string]string{
-	"status": `chezmoi-sync status [--json] [path ...]
+	"status": `chezmoi-sync status [-v | --verbose] [--json] [path ...]
 
 Compare home files and rendered source with the last recorded write.
 With no command, chezmoi-sync runs status. Unchanged managed files
@@ -41,8 +41,9 @@ Plan
 
 The two status columns compare the last write with home, then home with
 the rendered source. Both home edits and conflicts can show MM.
-Git ahead/behind counts use the cached upstream. A successful status
-can still include review items. Snapshots are listed newest first.
+A successful status can still include review items. Use -v or --verbose
+for review steps, Git details and snapshots (newest first). Git counts
+use the cached upstream. A single target also shows review steps.
 The marker ?? means an entry was left unevaluated. For an unfinished
 write, inspect the recovery report before syncing that path.
 
@@ -94,7 +95,7 @@ Examples
 	"restore": `chezmoi-sync restore [--dry-run | --apply [--force]] [--json] <1|2|3|id|active>
 
 Preview all local home, source and baseline changes. Position 1 is the
-newest completed snapshot. Use status to list snapshots. The preview
+newest completed snapshot. Use 'status -v' to list snapshots. The preview
 records the chosen ID and current state. Run --apply only after review.
 If later edits would be lost, --force is also required. A new sync or
 a changed file requires a fresh preview even with --force.

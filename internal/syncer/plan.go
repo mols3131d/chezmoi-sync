@@ -55,6 +55,8 @@ type Change struct {
 	Action string `json:"action"`
 	Reason string `json:"reason"`
 
+	Review ReviewInfo `json:"-"`
+
 	file                       managedFile
 	base                       *entry
 	missing                    map[string]os.FileMode
@@ -230,6 +232,9 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 	}
 	item.home, item.target = home, digest(target)
 	item.Action, item.Reason = item.decision(base, known)
+	if item.Review.Kind == UnconfirmedTemplate {
+		item.Review = c.templateReview(cfg, *item, dump[item.Path], target)
+	}
 	// Without the empty_ attribute chezmoi interprets a whitespace-only
 	// source as an instruction to remove the destination. Renaming the
 	// source is outside a single checked file replacement.
@@ -254,7 +259,7 @@ func (c Client) inspect(cfg config, item *Change, base entry, known bool) error 
 }
 
 // MM alone does not distinguish a home edit from a two-sided edit.
-func (item Change) decision(base entry, known bool) (action, reason string) {
+func (item *Change) decision(base entry, known bool) (action, reason string) {
 	switch {
 	case !known && item.home == "" && item.Status == " A":
 		return deploy, "new in source"
@@ -267,8 +272,13 @@ func (item Change) decision(base entry, known bool) (action, reason string) {
 	case item.home == base.ContentsSHA256 && item.Status == " M":
 		return deploy, "source changed"
 	case item.target != base.ContentsSHA256:
+		item.Review.Kind = BothChanged
 		return review, "both changed; inspect with chezmoi merge"
 	case strings.HasSuffix(item.file.SourceAbsolute, ".tmpl"):
+		item.Review.Kind = UnconfirmedTemplate
+		if !sameFileMode(item.mode, base.Mode) || !sameFileMode(item.homeMode, base.Mode) {
+			item.Review.Kind = TemplatePermissions
+		}
 		return review, "home edit of a template; edit the source template"
 	case !sameFileMode(item.homeMode, base.Mode) || !sameFileMode(item.mode, base.Mode):
 		return review, "home edit with permission changes"
