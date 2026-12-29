@@ -43,6 +43,16 @@ Omitting paths on `sync` selects all pending changes. Put options before paths o
 - In a sync report, `checked` indicates preflight success. `applied` lists verified writes. `unverified` lists writes needing inspection, including templates invalidated by later writes. `failed` identifies an attempted file that was not installed. `skipped` lists later paths that were never attempted.
 - After writing, a full sync checks for additional changes such as a previously clean template with a changed input. It lists these in `remaining` and exits with an error so you can review them. An explicit selection stays within its original scope. If the final status check fails, the report moves writes to `unverified` and retains any other pending changes already observed. Inspect the paths again after resolving the error.
 
+## Review a home edit to a rendered template
+
+When `status` reports a home edit to a template, sync leaves the home file, source template and baseline unchanged. The `MM` code alone can also indicate a conflict. Check the review reason first.
+
+For example, if you edited `~/.gitconfig` in a POSIX shell, use the home path for each command.
+
+1. Find the template with `chezmoi source-path -- ~/.gitconfig`.
+2. Run `chezmoi diff --reverse -- ~/.gitconfig` to see your edits against the rendered output.
+3. To keep an edit, use `chezmoi edit --apply=false --watch=false -- ~/.gitconfig` to update the template without applying it on save or exit. Run the diff again to check the result.
+
 ## Restore the full local inventory
 
 1. Close other writers and run `chezmoi-sync status --json`. Positions 1 through 3 in `snapshots` are newest first. A preview, no-op or failed capture leaves these positions unchanged. Keep the private snapshot data outside Git. Even encrypted sources may have plaintext home copies.
