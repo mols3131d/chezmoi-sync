@@ -22,7 +22,7 @@ func TestHelp(t *testing.T) {
 
 func TestCommandHelp(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	for _, command := range []string{"status", "update", "sync", "recover"} {
+	for _, command := range []string{"status", "update", "sync", "restore", "recover"} {
 		t.Run(command, func(t *testing.T) {
 			var first string
 			for _, args := range [][]string{{"help", command}, {command, "--help"}, {command, "-h"}, {command, "--json", "--help"}} {
@@ -56,6 +56,11 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"update", "--apply"}, 1},
 		{[]string{"update", "--dry-run"}, 1},
 		{[]string{"update", "file"}, 1},
+		{[]string{"restore"}, 1},
+		{[]string{"restore", "--force", "1"}, 1},
+		{[]string{"restore", "--apply", "--dry-run", "1"}, 1},
+		{[]string{"restore", "1", "2"}, 1},
+		{[]string{"sync", "--force"}, 2},
 		{[]string{"recover"}, 1},
 		{[]string{"recover", "--apply", "a", "b"}, 1},
 		{[]string{"recover", "--dry-run", "a"}, 1},
@@ -95,6 +100,9 @@ func TestPrintReport(t *testing.T) {
 		want    []string
 		exclude string
 	}{
+		{"restore preview", syncer.Report{RestoreID: "snap-id", Restore: []syncer.RestoreAction{{Path: "config", Home: "replace", Source: "create", Baseline: "delete", LaterEdit: true}}, LaterEdits: []string{"config"}}, []string{"home=replace", "source=create", "baseline=delete", "later edit", "restore --apply --force snap-id"}, "No pending"},
+		{"restored", syncer.Report{RestoreID: "snap-id", RestoreApplied: true, Restored: []string{"config"}}, []string{"restored: config", "Restore verified"}, "To confirm"},
+		{"snapshots", syncer.Report{Snapshots: []syncer.SnapshotInfo{{ID: "snap-id", Index: 1, Entries: 3}}}, []string{"snapshot 1 snap-id", "3 entries"}, "restore --apply"},
 		{"clean", syncer.Report{}, []string{"No pending"}, "verified:"},
 		{"preview", syncer.Report{
 			Checked: true, Changes: []syncer.Change{change},

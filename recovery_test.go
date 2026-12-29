@@ -111,7 +111,8 @@ func TestRecovery(t *testing.T) {
 				t.Fatalf("missing overlapping record: %+v", result)
 			}
 			s.json(t, "sync", "--dry-run", next).expect(t, false, "recover")
-			s.json(t, "sync", "--apply", "appendix").expect(t, true, "", "appendix")
+			s.json(t, "sync", "--apply", "appendix").expect(t, false, "recover")
+			wantMissing(t, s.home, "appendix")
 			wantMissing(t, s.home, "app")
 		})
 	}
@@ -152,7 +153,8 @@ func TestRecovery(t *testing.T) {
 		s.json(t, "recover", "--apply", "new/item").expect(t, false, "review")
 		save(t, s.src, "new/other", "sibling\n")
 		save(t, s.src, "unrelated", "separate\n")
-		s.json(t, "sync", "--apply", "unrelated").expect(t, true, "", "unrelated")
+		s.json(t, "sync", "--apply", "unrelated").expect(t, false, "recover")
+		wantMissing(t, s.home, "unrelated")
 		s.json(t, "sync", "--apply", "new/other").expect(t, false, "recover")
 		wantMissing(t, s.home, "new/other")
 		save(t, s.home, "new/item", "checked\n")
@@ -394,12 +396,13 @@ func TestRecovery(t *testing.T) {
 				s.json(t, "recover", "--apply", "example").expect(t, false, "review")
 				checkFile(t, s.home, "example", home)
 				checkFile(t, s.src, "example", source)
-				// The unresolved file does not prevent a separate explicit selection.
+				// A full snapshot cannot be taken while any write is unresolved.
 				save(t, s.src, "other", "unrelated\n")
-				s.json(t, "sync", "--apply", "other").expect(t, true, "", "other")
+				s.json(t, "sync", "--apply", "other").expect(t, false, "recover")
+				checkFile(t, s.home, "other", "before\n")
 				checkFile(t, s.home, "example", home)
 				checkFile(t, s.src, "example", source)
-				s.json(t, "status").plan(t, "review example")
+				s.json(t, "status").plan(t, "review example", "apply other")
 			})
 		}
 	}
@@ -482,4 +485,47 @@ func TestRecovery(t *testing.T) {
 			t.Fatal("preview created state")
 		}
 	})
+}
+
+// A new interrupted write has two verified exits. The user may reconcile
+// the checked result with recover or rewind the entire interrupted batch.
+func TestRewindInterruptedSync(t *testing.T) {
+	s := newSandbox(t, buildCLI(t))
+	s.baseline(t, "a", "b")
+	save(t, s.src, "a", "after\n")
+	save(t, s.src, "b", "later\n")
+	r := s.probe(t, "fail-state").json(t, "sync", "--apply", "a")
+	r.expect(t, true, "chezmoi state")
+	ids := snapshotIDs(t, s)
+	if len(ids) != 1 || len(r.Recovery) != 1 {
+		t.Fatal("missing interruption evidence")
+	}
+	id := ids[0]
+	s.json(t, "sync", "--apply", "b").expect(t, false, "recover")
+	s.json(t, "restore", "1").expect(t, false, "recover")
+	s.json(t, "restore", id).expect(t, true, "")
+	checkFile(t, s.home, "a", "after\n")
+	s.json(t, "restore", "--apply", id).expect(t, true, "")
+	checkFile(t, s.home, "a", "before\n")
+	checkFile(t, s.src, "a", "after\n")
+	checkFile(t, s.home, "b", "before\n")
+	status := s.json(t, "status")
+	status.plan(t, "apply a", "apply b")
+	if len(snapshotIDs(t, s)) != 0 || len(status.Recovery) != 0 {
+		t.Fatal("resolved interruption still pending")
+	}
+	s.json(t, "sync", "--apply", "b").expect(t, true, "", "b")
+}
+
+func TestRecoverPreservesLaterEdits(t *testing.T) {
+	s := newSandbox(t, buildCLI(t))
+	s.baseline(t, "a", "b")
+	save(t, s.src, "a", "after\n")
+	s.probe(t, "fail-state").json(t, "sync", "--apply", "a").expect(t, true, "chezmoi state")
+	save(t, s.home, "b", "edited while interrupted\n")
+	s.json(t, "recover", "--apply", "a").expect(t, true, "")
+	s.json(t, "restore", "1").expect(t, true, "")
+	s.json(t, "restore", "--apply", "1").expect(t, true, "later edits")
+	checkFile(t, s.home, "b", "edited while interrupted\n")
+	checkFile(t, s.home, "a", "after\n")
 }

@@ -27,6 +27,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	asJSON := flags.Bool("json", false, "print JSON")
 	write := flags.Bool("apply", false, "write checked files")
 	dry := flags.Bool("dry-run", false, "check only")
+	var force bool
+	if args[0] == "restore" {
+		flags.BoolVar(&force, "force", false, "discard previewed later edits")
+	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return showHelp(args[:1], stdout, stderr)
@@ -35,7 +39,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	result, err := syncer.Client{}.Run(syncer.Request{
-		Command: args[0], Paths: flags.Args(), Apply: *write, DryRun: *dry,
+		Command: args[0], Paths: flags.Args(), Apply: *write, DryRun: *dry, Force: force,
 	})
 	if err != nil {
 		result.Error = err.Error()
@@ -61,8 +65,50 @@ func printReport(stdout, stderr io.Writer, r syncer.Report) {
 	for _, item := range r.Changes {
 		fmt.Fprintf(stdout, "%s  %-7s  %s  (%s)\n", item.Status, item.Action, item.Path, item.Reason)
 	}
+	for _, snap := range r.Snapshots {
+		position := ""
+		if snap.Index > 0 {
+			position = fmt.Sprintf("%d ", snap.Index)
+		}
+		fmt.Fprintf(stdout, "snapshot %s%s  %s  %s  (%d entries)\n", position, snap.ID, snap.Status, snap.CreatedAt, snap.Entries)
+	}
+	if r.Interrupted != "" && r.Interrupted != r.Error {
+		fmt.Fprintln(stdout, r.Interrupted)
+	}
+	if r.RestoreID != "" {
+		fmt.Fprintln(stdout, "restore target:", r.RestoreID)
+		for _, a := range r.Restore {
+			fmt.Fprintf(stdout, "%s", a.Path)
+			if a.Home != "" {
+				fmt.Fprintf(stdout, "  home=%s", a.Home)
+			}
+			if a.Source != "" {
+				fmt.Fprintf(stdout, "  source=%s", a.Source)
+			}
+			if a.Baseline != "" {
+				fmt.Fprintf(stdout, "  baseline=%s", a.Baseline)
+			}
+			if a.LaterEdit {
+				fmt.Fprint(stdout, "  WARNING: later edit will be lost")
+			}
+			fmt.Fprintln(stdout)
+		}
+		for _, path := range r.Restored {
+			fmt.Fprintln(stdout, "restored:", path)
+		}
+	}
 	if r.Error != "" {
 		fmt.Fprintln(stderr, "chezmoi-sync:", r.Error)
+	} else if r.RestoreID != "" {
+		if r.RestoreApplied {
+			fmt.Fprintln(stdout, "Restore verified.")
+		} else {
+			flags := "--apply"
+			if len(r.LaterEdits) > 0 {
+				flags += " --force"
+			}
+			fmt.Fprintf(stdout, "To confirm this preview, run chezmoi-sync restore %s %s\n", flags, r.RestoreID)
+		}
 	} else if len(r.Recovered) > 0 {
 		for _, path := range r.Recovered {
 			fmt.Fprintln(stdout, "recovered:", path)

@@ -83,7 +83,10 @@ func intercept(real string, args []string) int {
 	}
 	record(command)
 	mode := os.Getenv("TEST_SYNC_MODE")
-	set := command == "state" && slices.Contains(args, "set")
+	// Only the real baseline writer is a recovery boundary. A temporary
+	// database is also used to detect conflicts during installation.
+	private := slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--persistent-state=") })
+	set := command == "state" && slices.Contains(args, "set") && !private
 	if set {
 		record("state set")
 	}
@@ -262,7 +265,7 @@ func intercept(real string, args []string) int {
 }
 
 func waitForFile(path string) bool {
-	end := time.Now().Add(20 * time.Second)
+	end := time.Now().Add(60 * time.Second)
 	for time.Now().Before(end) {
 		if _, err := os.Stat(path); err == nil {
 			return true

@@ -49,16 +49,22 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 			return fmt.Errorf("%q: %w", item.Path, err)
 		}
 	}
-	result.Checked = true
 	if !write {
+		result.Checked = true
 		return nil
 	}
+	snap, err := c.beginSnapshot(cfg, result.Changes)
+	if err != nil {
+		return fmt.Errorf("pre-sync snapshot: %w", err)
+	}
+	cfg.journal.snapshot = snap
+	result.Checked = true
 	paths := make([]string, len(result.Changes))
 	for i, item := range result.Changes {
 		paths[i] = item.Path
 	}
 	j := cfg.journal
-	cfg.created = make(map[string]os.FileInfo)
+
 	var completed []*intent
 	var writeErr error
 	keep := false
@@ -294,6 +300,12 @@ func (c Client) createParent(cfg config, item Change, parent string) error {
 	if !info.IsDir() || !sameFileMode(info.Mode().Perm()&perm, info.Mode().Perm()) {
 		return fmt.Errorf("unexpected parent permissions: %w", errParentBaseline)
 	}
+	cfg.created[parent] = info
+	if snap := cfg.journal.snapshot; snap != nil {
+		if err := snap.recordCreated(cfg); err != nil {
+			return errors.Join(errParentBaseline, err)
+		}
+	}
 	state := directoryState(info)
 	if err := c.recordWrite(cfg, parent, state); err != nil {
 		return errors.Join(errParentBaseline, err)
@@ -301,7 +313,6 @@ func (c Client) createParent(cfg config, item Change, parent string) error {
 	if err := c.checkBaseline(parent, state); err != nil {
 		return errors.Join(errParentBaseline, err)
 	}
-	cfg.created[parent] = info
 	return nil
 }
 
@@ -309,7 +320,7 @@ func directoryState(info os.FileInfo) entry {
 	return entry{Type: "dir", Mode: os.ModeDir | info.Mode().Perm()}
 }
 
-func (c Client) writeFile(cfg config, item Change, result *Report) error {
+func (c Client) writeFile(cfg config, item Change, result *Report) (err error) {
 	if err := cfg.checkRoots(); err != nil {
 		return err
 	}
@@ -328,48 +339,58 @@ func (c Client) writeFile(cfg config, item Change, result *Report) error {
 	if err != nil {
 		return err
 	}
-	if err := c.checkConfigTargets([]Change{item}); err != nil {
+	work, err := os.MkdirTemp("", "chezmoi-sync-")
+	if err != nil {
 		return err
 	}
-	root, path := item.writeRoot(cfg), item.writeTarget()
-	mode, previous, previousMode := item.mode, item.home, item.homeMode
+	defer func() {
+		if cleanupErr := os.RemoveAll(work); cleanupErr != nil {
+			if err == nil {
+				// Publication succeeded, but private working copies remain.
+				result.Unverified = append(result.Unverified, item.Path)
+			}
+			err = errors.Join(err, fmt.Errorf("remove private workspace: %w", cleanupErr))
+		}
+	}()
 	r := cfg.journal.current
+	mode := item.mode
+	before := entry{Type: "file", ContentsSHA256: item.home, Mode: item.homeMode}
 	if item.Action == capture {
-		current, err := c.config()
-		if err != nil {
-			return err
-		}
-		if current.Umask != cfg.Umask {
-			return fmt.Errorf("umask changed: %w", errChanged)
-		}
-		mode, previous, previousMode = r.SourceMode, item.target, item.sourceMode
+		mode = r.SourceMode
+		before.ContentsSHA256, before.Mode = item.target, item.sourceMode
 	}
-	if err := c.checkMapping(item); err != nil {
+	writer, err := prepareInstallation(work, cfg, item, data, mode, before)
+	if err != nil {
 		return err
 	}
-	if err := cfg.checkRoots(); err != nil {
+	if err := c.recheckInstallation(cfg, item); err != nil {
 		return err
 	}
-	written, err := publishStaged(root, item.parents, path, data, mode, previous, previousMode, filepath.Base(r.Stage))
-	if written {
-		if err == nil {
-			err = cfg.checkRoots()
-		}
-		if err == nil {
-			err = c.recordWrite(cfg, item.file.Absolute, r.Expected)
-		}
-		if err == nil {
-			err = c.verifyWrite(item, r.SourceMode)
-		}
-		if err != nil {
-			result.Unverified = append(result.Unverified, item.Path)
-		}
+	path, root := item.writeTarget(), item.writeRoot(cfg)
+	dir, err := openParent(root, filepath.Dir(path), item.parents)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	guard, err := installGuard(dir, path, before, filepath.Base(r.Stage))
+	if err != nil {
+		return err
+	}
+	if guard != nil {
+		defer guard.Close()
+	}
+	if err := item.parents.check(root); err != nil {
+		return err
+	}
+	err = c.installChecked(cfg, item, writer, dir, mode, guard)
+	if err != nil {
+		result.Unverified = append(result.Unverified, item.Path)
 	}
 	return err
 }
 
-// Using apply or re-add for the live file would reread the input after
-// scanning. Record the same entryState as a normal chezmoi file write.
+// The installation uses a private state database. Record the real baseline
+// under the home path, including when the installed file was the source.
 func (c Client) recordWrite(cfg config, path string, expected entry) error {
 	state, err := json.Marshal(expected)
 	if err != nil {

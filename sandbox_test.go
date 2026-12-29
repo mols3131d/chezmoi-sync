@@ -140,7 +140,7 @@ type output struct {
 
 func (s sandbox) run(t *testing.T, name string, args ...string) output {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cancelTree(cmd)

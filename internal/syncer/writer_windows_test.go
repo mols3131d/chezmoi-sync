@@ -36,9 +36,9 @@ func TestPublishRefusesDeleteSharingWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	written, err := publish(testRoot(t, dir), path, []byte("synced"), 0o600, digest([]byte("before")), info.Mode().Perm())
-	if written || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-		t.Fatalf("expected sharing violation, got written=%t, err=%v", written, err)
+	err = checkGuard(t, testRoot(t, dir), path, info.Mode().Perm())
+	if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("expected sharing violation, got %v", err)
 	}
 	expect(t, path, "before")
 	if _, err := editor.WriteAt([]byte("edited"), 0); err != nil {

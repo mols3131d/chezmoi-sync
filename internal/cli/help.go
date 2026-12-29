@@ -11,6 +11,7 @@ Commands
   chezmoi-sync status   Show pending changes and their direction (default).
   chezmoi-sync update   Pull the source checkout and refresh the plan.
   chezmoi-sync sync     Preview changes by default. Use --apply to write.
+  chezmoi-sync restore  Preview or restore a full pre-sync snapshot.
   chezmoi-sync recover  Check a single interrupted write before retrying.
 
 Options after a command
@@ -41,7 +42,7 @@ Plan
 The two status columns compare the last write with home, then home with
 the rendered source. Both home edits and conflicts can show MM.
 Git ahead/behind counts use the cached upstream. A successful status
-can still include review items.
+can still include review items. Snapshots are listed newest first.
 The marker ?? means an entry was left unevaluated. For an unfinished
 write, inspect the recovery report before syncing that path.
 
@@ -77,7 +78,8 @@ Options
 Every explicit path must have a pending change. Betterleaks checks the
 full text under both home-relative and working-tree-relative paths.
 Review items, failed checks and a checkout behind its cached upstream
-block writes. Sync requires hard links. Close programs writing to files.
+block writes. Before writing, sync saves the complete local inventory,
+including unselected entries, under ~/.chezmoi-sync. Close other writers.
 An error can leave earlier writes in place. In JSON, applied lists
 verified writes, unverified lists writes to recheck, failed identifies
 the file that could not be installed and skipped lists unattempted paths.
@@ -88,6 +90,21 @@ Examples
   chezmoi-sync sync
   chezmoi-sync sync --dry-run .gitconfig
   chezmoi-sync sync --apply .gitconfig`,
+
+	"restore": `chezmoi-sync restore [--dry-run | --apply [--force]] [--json] <1|2|3|id|active>
+
+Preview all local home, source and baseline changes. Position 1 is the
+newest completed snapshot. Use status to list snapshots. The preview
+records the chosen ID and current state. Run --apply only after review.
+If later edits would be lost, --force is also required. A new sync or
+a changed file requires a fresh preview even with --force.
+
+After interruption, inspect status and any recovery records. Use the
+interrupted sync ID to rewind it, or active to undo a partial restore.
+
+Examples
+  chezmoi-sync restore 1
+  chezmoi-sync restore --apply 1`,
 
 	"recover": `chezmoi-sync recover [--apply] [--json] path
 
@@ -115,6 +132,6 @@ func showHelp(topics []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, help)
 		return 0
 	}
-	fmt.Fprintln(stderr, "Usage: chezmoi-sync help [status|update|sync|recover]")
+	fmt.Fprintln(stderr, "Usage: chezmoi-sync help [status|update|sync|restore|recover]")
 	return 2
 }

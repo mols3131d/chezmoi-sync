@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -43,6 +44,14 @@ func (c Client) recover(cfg config, apply bool, result *Report) error {
 	if confirmed.file != item.file || confirmed.expected() != item.expected() ||
 		!sameFileMode(confirmed.sourceMode, item.sourceMode) {
 		return errors.New("files or permissions changed during recovery; review again")
+	}
+	// Keep the final per-file record until the full snapshot is durable.
+	// A retry after an interrupted cleanup can encounter an already
+	// completed snapshot. Legacy records have no snapshot ID.
+	if r.SnapshotID != "" && len(j.pending) == 1 {
+		if err := finishRecoveredSnapshot(cfg, r); err != nil {
+			return err
+		}
 	}
 	if err := j.clear(r); err != nil {
 		return err
@@ -192,4 +201,24 @@ func (c Client) confirmRemoval(cfg config, r intent) error {
 		return err
 	}
 	return cfg.checkRoots()
+}
+
+func finishRecoveredSnapshot(cfg config, r *intent) error {
+	snaps, err := loadSnapshots(filepath.Join(cfg.DestDir, stateDir))
+	if err != nil {
+		return err
+	}
+	for _, s := range snaps {
+		if s.manifest.ID != r.SnapshotID {
+			continue
+		}
+		if s.manifest.HomeRoot != cfg.DestDir || s.manifest.Checkout != cfg.WorkingTree || !slices.Contains(s.manifest.Paths, r.Path) {
+			return errors.New("snapshot does not match the interrupted write")
+		}
+		if s.manifest.Status == snapStatusComplete {
+			return verifyManifestBlobs(s.dir, s.manifest)
+		}
+		return s.handle().complete(cfg)
+	}
+	return errors.New("missing snapshot for the interrupted write")
 }
