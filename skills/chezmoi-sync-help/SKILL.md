@@ -14,12 +14,29 @@ description: >-
 | `chezmoi-sync update` | Pull the source checkout without changing home files. |
 | `chezmoi-sync sync --dry-run [path ...]` | Check selected changes without writing files. |
 | `chezmoi-sync sync --apply [path ...]` | Write and verify the reviewed changes. |
-| `chezmoi-sync restore 1` | Preview restoring the latest full snapshot. |
+| `chezmoi-sync snapshot list` | List snapshots without planning file changes. |
+| `chezmoi-sync snapshot restore 1` | Preview restoring the latest full snapshot. |
 | `chezmoi-sync restore --apply ID` | Apply the preview using the reported snapshot ID. |
 | `chezmoi-sync recover path` | Check one unfinished write without changing anything. |
 | `chezmoi-sync recover --apply path` | Confirm or repair the recorded baseline after review. |
 
-Omitting paths on `sync` selects all pending changes. Put options before paths or snapshot selectors.
+## Flags and targets
+
+Sync and restore preview by default. Omitting paths on `sync` selects all pending changes. The following previews run the same checks.
+
+```sh
+chezmoi-sync sync -n ~/.gitconfig
+chezmoi-sync sync ~/.gitconfig -n
+chezmoi-sync -n sync ~/.gitconfig
+```
+
+- Use `-n` / `--dry-run` only with sync or restore. A restore preview saves a confirmation. Use `-h` / `--help` for command help.
+- Use `-v` / `--verbose` for reasons, review steps, cached Git details and snapshots. A clean `status` with no warnings is silent. Each change shows both status characters, the path and the action. A `review` row includes a reason. Select one file for its review steps. Check Git conflicts, a checkout behind upstream and recovery warnings even in compact output.
+- Use `-p` / `--path-style` with `relative` (default) or `absolute` for human-readable destination paths. Selection and JSON stay the same. Use absolute or destination-relative paths even outside home. Quote spaces, as in `chezmoi-sync status ".config/My App/settings" -p absolute`. This CLI does not support chezmoi's `--source-path`.
+- Common flags can precede the command or appear on either side of a target. Long options require two dashes. Place `--apply` and restore's `--force` after the command. Everything after `--` is literal. For example, `chezmoi-sync sync -- --apply` previews the file named `--apply`.
+- Use `--json` for a report on stdout even on request or execution failure (exit 1). Success exits 0. Flag parsing and help usage errors go to stderr and exit 2.
+
+The commands `snapshot restore` and `restore` share selectors, previews and confirmation. Run `chezmoi-sync completion bash` to print a completion script for Bash, or substitute `zsh`, `fish` or `powershell`.
 
 ## Quick lookup
 
@@ -45,8 +62,8 @@ Omitting paths on `sync` selects all pending changes. Put options before paths o
 
 ## Restore the full local inventory
 
-1. Close other writers and run `chezmoi-sync status --json`. Positions 1 through 3 in `snapshots` are newest first. A preview, no-op or failed capture leaves these positions unchanged. Keep the private snapshot data outside Git. Even encrypted sources may have plaintext home copies.
-2. Run `chezmoi-sync restore --json 1` and review `restore_id`, `restore` and `later_edits`. A preview saves a confirmation record without changing managed files. Review home and source creates, replacements and removals along with baseline changes. The restore covers every recorded local entry, including unselected paths and manual-review entries. External content, newer managed paths, unmanaged files and Git history stay outside the restore.
+1. Close other writers and run `chezmoi-sync snapshot list --json`. Completed snapshots are numbered newest first. An empty report omits `snapshots`. A preview, no-op or failed capture leaves these positions unchanged. Keep the private snapshot data outside Git. Even encrypted sources may have plaintext home copies.
+2. Run `chezmoi-sync snapshot restore 1 --json` and review `restore_id`, `restore` and `later_edits`. A preview saves a confirmation record without changing managed files. Review home and source creates, replacements and removals along with baseline changes. The restore covers every recorded local entry, including unselected paths and manual-review entries. External content, newer managed paths, unmanaged files and Git history stay outside the restore.
 3. To confirm, substitute the displayed ID in `chezmoi-sync restore --apply ID`. Back up any edits you want to keep first. Use `--force` with `--apply` only to discard the displayed later edits. A missing preview, changed mapping, changed snapshot or change since preview requires fresh inspection. Only the most recent preview is current.
 4. Run `chezmoi-sync status` again. Restoring both sides and the saved baseline can make the original sync direction appear again. No sync runs automatically.
 

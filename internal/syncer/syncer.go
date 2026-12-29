@@ -25,7 +25,7 @@ func (r Request) valid() bool {
 	switch r.Command {
 	case "status":
 		return !r.Apply && !r.DryRun
-	case "update":
+	case "update", "snapshot list":
 		return !r.Apply && !r.DryRun && len(r.Paths) == 0
 	case "sync":
 		return !(r.Apply && r.DryRun)
@@ -40,6 +40,8 @@ func (r Request) valid() bool {
 
 // Report contains file decisions and verified writes, without file contents.
 type Report struct {
+	// Destination root for the human-readable report only.
+	DestDir        string          `json:"-"`
 	Git            *Repository     `json:"git"`
 	Changes        []Change        `json:"changes"`
 	Checked        bool            `json:"checked"`
@@ -71,6 +73,7 @@ func (c Client) Run(req Request) (Report, error) {
 	if err != nil {
 		return result, err
 	}
+	result.DestDir = cfg.DestDir
 	if err := cfg.openRoots(); err != nil {
 		return result, err
 	}
@@ -100,6 +103,10 @@ func (c Client) Run(req Request) (Report, error) {
 	defer j.close()
 	if j.dir != nil {
 		cfg.journal = j
+	}
+	if req.Command == "snapshot list" {
+		err = result.readSnapshots(cfg)
+		return result, err
 	}
 	// Every write snapshots the full inventory, including unselected files.
 	recordsFor := selected
