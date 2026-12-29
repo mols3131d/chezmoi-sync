@@ -69,7 +69,7 @@ For `sync --apply` with changes, commit a self-contained `.chezmoi-sync/snapshot
 
 By default, each destination keeps the **three newest completed write snapshots**. To keep more or fewer, put a single decimal integer (for example, `10`) in `.chezmoi-sync/snapshot-retention` under the destination root. Use a regular file of at most 64 bytes, with a value from 1 to 2147483647. Surrounding whitespace is allowed. Remove the file to return to three. An unreadable or invalid setting stops the command before managed writes or pruning. Correct the setting before retrying.
 
-Each command reads the limit once. Lowering it immediately hides older completed snapshots from the list and from restore by position or ID, even after a preview. Raising it again before the next completed write makes them available again. Only completion of a new write snapshot, including completion through recovery, removes excess history. Listing, preview, restore, no-op syncs and failed captures never rotate history.
+The limit is read when the snapshot journal opens. After pulling changes, `update` runs `status` and reads the limit again. Lowering it immediately hides older completed snapshots from the list and from restore by position or ID, even after a preview. Raising it again before the next completed write makes them available again. Only completion of a new write snapshot, including completion through recovery, removes excess history. Listing, preview, restore, no-op syncs and failed captures never rotate history.
 
 An `in_progress` snapshot and the `active` restore bundle do not count toward the limit and are never pruned. If a lower limit hides the original target of an interrupted restore, raise the limit to retry that target or rewind with `active`.
 

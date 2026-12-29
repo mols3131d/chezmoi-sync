@@ -10,18 +10,12 @@ import (
 	"github.com/mols3131d/chezmoi-sync/internal/syncer"
 )
 
-type reportOptions struct {
-	command string
-	targets int
-	verbose bool
-}
-
 func printChanges(out io.Writer, r syncer.Report, opts reportOptions) {
 	details := opts.verbose || opts.command == "sync" || (opts.command == "status" && opts.targets == 1)
 	var review, template bool
 	var preview string
 	for _, item := range r.Changes {
-		fmt.Fprintf(out, "%s %s  %s", item.Status, item.Path, item.Action)
+		fmt.Fprintf(out, "%s %s  %s", item.Status, opts.path(item.Path), item.Action)
 		if item.Action != "review" {
 			if opts.verbose {
 				fmt.Fprintf(out, "  (%s)", item.Reason)
@@ -51,6 +45,9 @@ func printChanges(out io.Writer, r syncer.Report, opts reportOptions) {
 			template = true
 			printTemplate(out, item.Review.Source, item.HomeTarget())
 		}
+	}
+	if review && details && !template {
+		fmt.Fprintln(out, "\nCompare the home and source files, resolve review items, then run 'chezmoi-sync status' again.")
 	}
 	if review && !details {
 		if opts.targets > 0 {

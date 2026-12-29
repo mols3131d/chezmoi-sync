@@ -89,6 +89,15 @@ func TestTemplateReview(t *testing.T) {
 		})
 	}
 
+	absolute := watched.cli(t, "status", path, "-v", "-p", "absolute")
+	if absolute.code != 0 || absolute.stderr != "" ||
+		!strings.Contains(absolute.stdout, "MM "+target+"  review") ||
+		!strings.Contains(absolute.stdout, "chezmoi diff --reverse -- "+argument) ||
+		!strings.Contains(absolute.stdout, "chezmoi edit --apply=false --watch=false -- "+argument) ||
+		strings.Contains(absolute.stdout, preview) {
+		t.Fatalf("unexpected absolute review or expanded selection: %+v", absolute)
+	}
+
 	for _, args := range [][]string{{"status", "--json", "--verbose", path}, {"sync", "--json", "--apply", path}} {
 		got := watched.cli(t, args...)
 		var result struct {

@@ -24,6 +24,15 @@ func TestSnapshotConfiguredRetention(t *testing.T) {
 	if len(ids) != 4 {
 		t.Fatalf("want four snapshots after rotation, got %v", ids)
 	}
+	listed := s.trailingJSON(t, "snapshot", "list")
+	listed.expect(t, false, "")
+	if len(listed.Snapshots) != 4 || listed.Snapshots[3].Index != 4 || listed.Snapshots[3].ID != ids[0] {
+		t.Fatalf("unexpected snapshot list after rotation: %+v", listed.Snapshots)
+	}
+	preview := s.trailingJSON(t, "-n", "snapshot", "restore", "4")
+	if preview.Error != "" || preview.RestoreApplied || preview.RestoreID != ids[0] {
+		t.Fatalf("unexpected fourth snapshot preview: %+v", preview)
+	}
 	action := restoreAction{Path: "a", Home: "replace", Source: "replace", Baseline: "set", LaterEdit: true}
 	if id := s.previewRestore(t, "4", action); id != ids[0] {
 		t.Fatalf("position 4 selected %q, want %q", id, ids[0])

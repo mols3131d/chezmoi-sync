@@ -1,22 +1,18 @@
 package cli
 
-import (
-	"fmt"
-	"io"
-)
-
 const overview = `Compare and sync managed files between your home and chezmoi source.
 
 Commands
-  chezmoi-sync status   Show pending changes and their direction (default).
-  chezmoi-sync update   Pull the source checkout and refresh the plan.
-  chezmoi-sync sync     Preview changes by default. Use --apply to write.
-  chezmoi-sync restore  Preview or restore a full pre-sync snapshot.
-  chezmoi-sync recover  Check a single interrupted write before retrying.
+  chezmoi-sync status            Show pending changes (default).
+  chezmoi-sync update            Pull and refresh the plan.
+  chezmoi-sync sync              Preview changes. Use --apply to write.
+  chezmoi-sync snapshot list     List snapshots without planning changes.
+  chezmoi-sync snapshot restore  Preview or restore a full snapshot.
+  chezmoi-sync restore           Short form of snapshot restore.
+  chezmoi-sync completion        Generate Bash, Zsh, Fish or PowerShell scripts.
+  chezmoi-sync recover           Check one interrupted write.
 
-Options after a command
-  --json       Print the command report as JSON.
-  -h, --help   Show help for the selected command.
+` + commonHelp + `
 
 Requires chezmoi file mode with hooks and Git automation disabled.
 
@@ -24,11 +20,13 @@ Use 'chezmoi-sync help <command>' or 'chezmoi-sync <command> --help'
 for options, examples and safety checks.`
 
 const paths = `Paths
-  Use exact home-relative or absolute destination file paths.
-  Put options before paths. Omit paths to select all pending changes.`
+  Use exact home-relative or absolute destination paths, even outside home.
+  Quote paths with spaces. --source-path is not supported.
+  Omit paths to select all pending changes. Options can follow paths.
+  Use -- before literal paths that start with a dash.`
 
 var commandHelp = map[string]string{
-	"status": `chezmoi-sync status [-v | --verbose] [--json] [path ...]
+	"status": `chezmoi-sync status [--json] [path ...]
 
 Compare home files and rendered source with the last recorded write.
 With no command, chezmoi-sync runs status. Unchanged managed files
@@ -41,9 +39,9 @@ Plan
 
 The two status columns compare the last write with home, then home with
 the rendered source. Both home edits and conflicts can show MM.
-A successful status can still include review items. Use -v or --verbose
-for review steps, Git details and snapshots (newest first). Git counts
-use the cached upstream. A single target also shows review steps.
+A clean status is silent. Review rows include a short reason. Select one
+file for review steps. Use -v for steps, Git details and snapshots.
+Git conflicts, a checkout behind upstream and interruptions remain visible.
 The marker ?? means an entry was left unevaluated. For an unfinished
 write, inspect the recovery report before syncing that path.
 
@@ -51,6 +49,7 @@ write, inspect the recovery report before syncing that path.
 
 Examples
   chezmoi-sync status
+  chezmoi-sync status ".config/My App/settings" -v -p absolute
   chezmoi-sync status --json .gitconfig`,
 
 	"update": `chezmoi-sync update [--json]
@@ -89,13 +88,20 @@ Check recovery entries before retrying.
 
 Examples
   chezmoi-sync sync
-  chezmoi-sync sync --dry-run .gitconfig
-  chezmoi-sync sync --apply .gitconfig`,
+  chezmoi-sync sync -n ~/.gitconfig
+  chezmoi-sync sync ~/.gitconfig -n
+  chezmoi-sync -n sync ~/.gitconfig
+  chezmoi-sync sync .gitconfig --apply`,
 
-	"restore": `chezmoi-sync restore [--dry-run | --apply [--force]] [--json] <position|id|active>
+	"list": `chezmoi-sync snapshot list [--json]
+
+List snapshots without planning file changes. Use the displayed position
+or ID with 'chezmoi-sync snapshot restore'.`,
+
+	"restore": `{{.CommandPath}} [--dry-run | --apply [--force]] [--json] <position|id|active>
 
 Preview all local home, source and baseline changes. Position 1 is the
-newest completed snapshot. Use 'status -v' to list snapshots. The preview
+newest completed snapshot. Run snapshot list for IDs. The preview
 records the chosen ID and current state. Run --apply only after review.
 If later edits would be lost, --force is also required. A new sync or
 a changed file requires a fresh preview even with --force.
@@ -104,8 +110,8 @@ After interruption, inspect status and any recovery records. Use the
 interrupted sync ID to rewind it, or active to undo a partial restore.
 
 Examples
-  chezmoi-sync restore 1
-  chezmoi-sync restore --apply 1`,
+  {{.CommandPath}} 1
+  {{.CommandPath}} ID --apply`,
 
 	"recover": `chezmoi-sync recover [--apply] [--json] path
 
@@ -124,15 +130,14 @@ Examples
   chezmoi-sync recover --apply .gitconfig`,
 }
 
-func showHelp(topics []string, stdout, stderr io.Writer) int {
-	if len(topics) == 0 {
-		fmt.Fprintln(stdout, overview)
-		return 0
-	}
-	if help, ok := commandHelp[topics[0]]; ok && len(topics) == 1 {
-		fmt.Fprintln(stdout, help)
-		return 0
-	}
-	fmt.Fprintln(stderr, "Usage: chezmoi-sync help [status|update|sync|restore|recover]")
-	return 2
-}
+const commonHelp = `
+Common options
+  -n, --dry-run           Preview sync or restore only (default for both).
+  -v, --verbose           Include reasons, Git details and snapshots.
+  -p, --path-style STYLE  Display relative (default) or absolute paths.
+      --json              Print the original JSON report without hints.
+  -h, --help              Show help.
+
+Place common options before the command or on either side of a target.
+Use -- before literal targets. Use --apply and --force only after the command.
+Long options require two dashes. Path style never changes selection or JSON.`
