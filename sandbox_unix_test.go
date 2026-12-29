@@ -63,7 +63,7 @@ func TestCaptureUmask(t *testing.T) {
 			if got := mode(t, source); got != 0o600 {
 				t.Fatalf("source mode %o, want 0600", got)
 			}
-			s.json(t, "status", "example").plan(t)
+			s.mustStatus(t, "example").plan(t)
 		})
 	}
 }

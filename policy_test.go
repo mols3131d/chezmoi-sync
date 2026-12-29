@@ -47,12 +47,12 @@ func TestSyncPolicies(t *testing.T) {
 			}
 			save(t, s.src, source+"prefs", "after\n")
 			if kind == "missing" {
-				s.json(t, "status").plan(t, "review "+path)
+				s.mustStatus(t).plan(t, "review "+path)
 				s.json(t, "sync", "--apply", path).expect(t, false, "review required")
 				wantMissing(t, s.home, dir)
 				return
 			}
-			s.json(t, "status").plan(t, "apply "+path)
+			s.mustStatus(t).plan(t, "apply "+path)
 			if kind == "public" || kind == "dynamic" {
 				s.json(t, "sync", "--apply", path).expect(t, false, "parent")
 				wantMissing(t, s.home, path)
@@ -86,7 +86,7 @@ func TestSyncPolicies(t *testing.T) {
 				t.Fatalf("incorrect verification result: %+v", r)
 			}
 			checkFile(t, s.home, "a", "old")
-			s.json(t, "status").plan(t, "apply a")
+			s.mustStatus(t).plan(t, "apply a")
 		})
 	}
 	t.Run("command dependent removal", func(t *testing.T) {
@@ -94,14 +94,14 @@ func TestSyncPolicies(t *testing.T) {
 		save(t, s.home, "foo", "keep\n")
 		save(t, s.src, "a", "first\n")
 		save(t, s.src, ".chezmoiremove", `{{ if ne .chezmoi.command "managed" }}foo{{ end }}`)
-		plan := s.json(t, "status")
+		plan := s.mustStatus(t)
 		result := s.json(t, "sync", "--apply")
 		wantMissing(t, s.home, "a")
 		plan.plan(t, "apply a", "review foo")
 		result.expect(t, false, "review required")
 		s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
 		checkFile(t, s.home, "foo", "keep\n")
-		s.json(t, "status").plan(t, "review foo")
+		s.mustStatus(t).plan(t, "review foo")
 	})
 	t.Run("argument dependent remaining", func(t *testing.T) {
 		s := newSandbox(t, bin)
@@ -115,8 +115,8 @@ func TestSyncPolicies(t *testing.T) {
 			t.Fatalf("missing follow-up %v", result.Remaining)
 		}
 		checkFile(t, s.home, "z", "old")
-		s.json(t, "status").plan(t, "review z")
-		s.json(t, "status", "z").plan(t)
+		s.mustStatus(t).plan(t, "review z")
+		s.mustStatus(t, "z").plan(t)
 	})
 	t.Run("error after grouped status", func(t *testing.T) {
 		s := newSandbox(t, bin)
@@ -131,7 +131,7 @@ func TestSyncPolicies(t *testing.T) {
 		}
 		checkFile(t, s.home, "a", "old")
 		checkFile(t, s.home, "b", "valid")
-		s.json(t, "status", "a", "b").plan(t, "review a")
+		s.mustStatus(t, "a", "b").plan(t, "review a")
 	})
 	t.Run("selected batch invalidates a written template", func(t *testing.T) {
 		s := newSandbox(t, bin)
@@ -144,8 +144,8 @@ func TestSyncPolicies(t *testing.T) {
 			t.Fatalf("missing selected verification result: %+v", result)
 		}
 		checkFile(t, s.home, "a", "old")
-		s.json(t, "status", "a").plan(t)
-		s.json(t, "status", "a", "b").plan(t, "review a")
+		s.mustStatus(t, "a").plan(t)
+		s.mustStatus(t, "a", "b").plan(t, "review a")
 	})
 	t.Run("full status invalidates a written template", func(t *testing.T) {
 		s := newSandbox(t, bin)
@@ -176,7 +176,7 @@ func TestSyncPolicies(t *testing.T) {
 		save(t, s.src, "a", "first\n")
 		save(t, s.src, "z", "last\n")
 		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n{{ if eq .chezmoi.command \"managed\" }}z{{ end }}\n")
-		plan := s.json(t, "status")
+		plan := s.mustStatus(t)
 		result := s.json(t, "sync", "--apply")
 		wantMissing(t, s.home, "a")
 		wantMissing(t, s.home, "z")
@@ -203,7 +203,7 @@ func TestSyncPolicies(t *testing.T) {
 		save(t, s.src, "modify_x", "#!/bin/sh\necho ran >> \"$HOME/observed\"\ncat\n")
 		save(t, s.src, "a", "first\n")
 		save(t, s.src, "z.tmpl", `{{ if eq (last .chezmoi.args) "--" }}new{{ else }}old{{ end }}`)
-		s.json(t, "status").plan(t, "apply a", "review x", "review z")
+		s.mustStatus(t).plan(t, "apply a", "review x", "review z")
 		s.json(t, "sync", "--apply").expect(t, false, "review required")
 		save(t, s.src, ".chezmoiremove", `{{ if ne .chezmoi.command "managed" }}foo{{ end }}`)
 		s.json(t, "sync", "--apply").expect(t, false, "select paths explicitly")
@@ -228,9 +228,9 @@ func TestSyncPolicies(t *testing.T) {
 			save(t, s.src, "chosen.tmpl", `{{ "unchanged" }}`)
 			s.tool(t, "chezmoi", "apply")
 			save(t, s.src, "plain", "pending\n")
-			s.json(t, "status").plan(t, "apply plain")
+			s.mustStatus(t).plan(t, "apply plain")
 			s.json(t, "sync", "--apply").expect(t, true, "", "plain")
-			s.json(t, "status").plan(t)
+			s.mustStatus(t).plan(t)
 		})
 	}
 	t.Run("sibling ignore", func(t *testing.T) {
@@ -239,7 +239,7 @@ func TestSyncPolicies(t *testing.T) {
 		save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nbad/\n")
 		save(t, s.src, "bad/.chezmoiexternal.toml", "invalid toml")
 		save(t, s.src, "aaa/.chezmoiignore", `{{ if eq .chezmoi.os "linux" }}cache{{ end }}`)
-		s.json(t, "status", "chosen").plan(t, "apply chosen")
+		s.mustStatus(t, "chosen").plan(t, "apply chosen")
 		s.json(t, "sync", "--apply", "chosen").expect(t, true, "", "chosen")
 	})
 	for _, direction := range []string{"apply", "re-add"} {
@@ -260,7 +260,7 @@ func TestSyncPolicies(t *testing.T) {
 			external := s
 			external.src = filepath.Join(s.src, "dot_config", "external_pkg")
 			external.initGit(t)
-			plan := s.json(t, "status", target)
+			plan := s.mustStatus(t, target)
 			apply := s.json(t, "sync", "--apply", target)
 			checkFile(t, s.src, source, repo)
 			checkFile(t, s.home, target, home)
@@ -306,7 +306,7 @@ func TestSyncPolicies(t *testing.T) {
 			}
 			save(t, s.src, "other-settings", "invalid config\n")
 			save(t, s.src, "unrelated", "ordinary file\n")
-			s.json(t, "status").plan(t, "apply other-settings", "apply unrelated")
+			s.mustStatus(t).plan(t, "apply other-settings", "apply unrelated")
 			if name == "config file" {
 				// A dangling active file already blocks writes independently
 				// of the search directory checks.
@@ -318,7 +318,7 @@ func TestSyncPolicies(t *testing.T) {
 			s.json(t, "sync", "--apply", "other-settings").expect(t, false, "review required for changes to the chezmoi config")
 			wantMissing(t, s.home, "other-settings")
 			s.json(t, "sync", "--apply", "unrelated").expect(t, true, "", "unrelated")
-			s.json(t, "status").plan(t, "apply other-settings")
+			s.mustStatus(t).plan(t, "apply other-settings")
 		})
 	}
 	for _, dir := range []string{".config", "extra"} {
@@ -332,7 +332,7 @@ func TestSyncPolicies(t *testing.T) {
 			s.json(t, "sync", "--dry-run").expect(t, false, "review required for changes to the chezmoi config")
 			s.json(t, "sync", "--apply").expect(t, false, "review required for changes to the chezmoi config")
 			wantMissing(t, s.home, dir+"/chezmoi")
-			s.json(t, "status").plan(t, "apply "+dir+"/chezmoi")
+			s.mustStatus(t).plan(t, "apply "+dir+"/chezmoi")
 		})
 	}
 	t.Run("config path as parent", func(t *testing.T) {
@@ -343,7 +343,7 @@ func TestSyncPolicies(t *testing.T) {
 		wantMissing(t, s.home, ".config/chezmoi/chezmoi.toml")
 		preview.expect(t, false, "review required for changes to the chezmoi config")
 		result.expect(t, false, "review required for changes to the chezmoi config")
-		s.json(t, "status").plan(t, "apply .config/chezmoi/chezmoi.toml/file")
+		s.mustStatus(t).plan(t, "apply .config/chezmoi/chezmoi.toml/file")
 	})
 	for _, kind := range []string{"plain", "dynamic"} {
 		t.Run("truncated managed entries "+kind, func(t *testing.T) {
@@ -370,7 +370,7 @@ func TestSyncPolicies(t *testing.T) {
 			wantMissing(t, s.home, "a")
 			s.json(t, "status").expect(t, false, "incomplete managed")
 			save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nb\n")
-			s.json(t, "status").plan(t, "apply a", "apply z")
+			s.mustStatus(t).plan(t, "apply a", "apply z")
 		})
 	}
 	for _, kind := range []string{"invalid manifest", "unreadable", "nested pattern"} {
@@ -397,9 +397,8 @@ func TestSyncPolicies(t *testing.T) {
 				save(t, s.src, "dot_config/private_cache-1/.chezmoiexternal.yaml", "{{ invalid }}")
 			}
 			s.tool(t, "chezmoi", "managed")
-			plan := s.json(t, "status", "chosen")
+			plan := s.mustStatus(t, "chosen")
 			apply := s.json(t, "sync", "--apply", "chosen")
-			plan.expect(t, false, "")
 			plan.plan(t, "apply chosen")
 			apply.expect(t, true, "", "chosen")
 			checkFile(t, s.home, "chosen", "safe\n")
@@ -439,7 +438,7 @@ func TestSyncPolicies(t *testing.T) {
 			checkFile(t, s.src, "z", "before\n")
 			preview.expect(t, false, "review required for changes to the chezmoi config")
 			result.expect(t, false, "review required for changes to the chezmoi config")
-			s.json(t, "status", "z").plan(t, "re-add z")
+			s.mustStatus(t, "z").plan(t, "re-add z")
 		})
 	}
 	t.Run("sample config outside search path", func(t *testing.T) {
@@ -457,9 +456,8 @@ func TestSyncPolicies(t *testing.T) {
 			if managed := s.tool(t, "chezmoi", "managed"); managed != "a" {
 				t.Fatalf("unexpected managed files %q", managed)
 			}
-			plan := s.json(t, "status", "a")
+			plan := s.mustStatus(t, "a")
 			result := s.json(t, "sync", "--apply", "a")
-			plan.expect(t, false, "")
 			plan.plan(t, "apply a")
 			result.expect(t, true, "", "a")
 			checkFile(t, s.home, "a", "pending\n")
@@ -553,7 +551,7 @@ func TestSyncPolicies(t *testing.T) {
 			}
 			wantMissing(t, s.home, "subdir/test")
 			checkFile(t, s.home, "z", "old")
-			s.json(t, "status").plan(t, "apply subdir/test", "apply z")
+			s.mustStatus(t).plan(t, "apply subdir/test", "apply z")
 		})
 	}
 	for _, side := range []string{"home", "source"} {
@@ -604,8 +602,7 @@ path = '`+rule+`'
 			save(t, s.src, "a.tmpl", body)
 			r := s.json(t, "sync", "--apply")
 			verify := s.run(t, "chezmoi", "verify", "--exclude=none", "--", filepath.Join(s.home, "a"))
-			after := s.json(t, "status")
-			after.expect(t, false, "")
+			after := s.mustStatus(t)
 			if dependency == "independent" {
 				r.expect(t, true, "", want...)
 				if verify.code != 0 {

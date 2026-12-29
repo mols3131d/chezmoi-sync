@@ -21,8 +21,7 @@ func TestSyncContracts(t *testing.T) {
 		save(t, s.src, "pending", "after\n")
 		for _, paths := range [][]string{{"clean"}, {"clean", "pending"}, {"pending", "clean"}} {
 			t.Run(strings.Join(paths, "+"), func(t *testing.T) {
-				r := s.json(t, append([]string{"status"}, paths...)...)
-				r.expect(t, false, "")
+				r := s.mustStatus(t, paths...)
 				if len(paths) == 1 {
 					r.plan(t)
 				} else {
@@ -124,7 +123,7 @@ func TestSyncContracts(t *testing.T) {
 		if before == "" || s.entryState(t, "cfg/new") != "" {
 			t.Fatal("expected a baseline for b and none for new")
 		}
-		s.json(t, "status", "cfg/a", "cfg/b").plan(t, "re-add cfg/a", "review cfg/b")
+		s.mustStatus(t, "cfg/a", "cfg/b").plan(t, "re-add cfg/a", "review cfg/b")
 
 		// Even a non-recursive chezmoi re-add of a single child can
 		// capture other files from an exact_ parent.
@@ -393,7 +392,7 @@ func TestSyncContracts(t *testing.T) {
 		save(t, s.src, "new/sub/b", "second")
 		save(t, s.src, "new/sub/c", "third")
 		s.json(t, "sync", "--apply").expect(t, true, "", "new/a", "new/sub/b", "new/sub/c")
-		s.json(t, "status").plan(t)
+		s.mustStatus(t).plan(t)
 	})
 	t.Run("F06 concurrent private parent", func(t *testing.T) {
 		requireUnix(t)
@@ -431,7 +430,7 @@ func TestSyncContracts(t *testing.T) {
 		s := newSandbox(t, bin)
 		save(t, s.src, "private_new/sub/file", "data")
 		s.json(t, "sync", "--apply").expect(t, true, "", "new/sub/file")
-		s.json(t, "status").plan(t)
+		s.mustStatus(t).plan(t)
 		checkFile(t, s.home, "new/sub/file", "data")
 		// A later deletion of a directory created by sync is a conflict,
 		// even when a new child has no baseline of its own.
@@ -565,7 +564,7 @@ func TestEmptyCapture(t *testing.T) {
 				} else {
 					r.expect(t, true, "", "a", "example")
 					checkFile(t, s.src, source, body)
-					s.json(t, "status").plan(t)
+					s.mustStatus(t).plan(t)
 				}
 			})
 		}
