@@ -9,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
-// Store metadata outside the source checkout. Unrelated explicit file
-// selections can still make progress while an earlier write needs review.
+// Store recovery data outside the source checkout.
 const stateDir = ".chezmoi-sync"
 
 // A custom source or checkout can be the destination root itself. Never
@@ -78,6 +78,7 @@ type Recovery struct {
 type intent struct {
 	Recovery
 	name                   string // assigned locally, never read from JSON
+	SnapshotID             string `json:",omitempty"`
 	Version                int
 	Home, Checkout, Source string
 	Previous               *entry
@@ -86,10 +87,11 @@ type intent struct {
 }
 
 type journal struct {
-	dir           *os.Root
-	lock          *os.File
-	current       *intent
-	sharedParents map[string]string
+	dir      *os.Root
+	lock     *os.File
+	current  *intent
+	snapshot *snapshotHandle
+	pending  []*intent
 }
 
 func (j *journal) close() {
@@ -182,23 +184,9 @@ func (r intent) valid() bool {
 		r.Expected.Type == "file" && len(r.Expected.ContentsSHA256) == 64
 }
 
-// A pending file can become a directory or vice versa before recovery.
-// Compare whole path components and respect Windows path casing.
-func overlapsSelection(path string, selected map[string]bool) bool {
-	for other := range selected {
-		if rel, err := filepath.Rel(path, other); err == nil && filepath.IsLocal(rel) {
-			return true
-		}
-		if rel, err := filepath.Rel(other, path); err == nil && filepath.IsLocal(rel) {
-			return true
-		}
-	}
-	return false
-}
-
 // Keep the records discoverable even if a displaced source no longer appears
 // in chezmoi managed. Never use a stored filename as a target for file writes.
-func (j *journal) load(selected map[string]bool, syncing bool, report *Report) error {
+func (j *journal) load(selected map[string]bool, report *Report) error {
 	if j.dir == nil {
 		return nil
 	}
@@ -222,23 +210,12 @@ func (j *journal) load(selected map[string]bool, syncing bool, report *Report) e
 		if json.Unmarshal(data, &r) != nil || !r.valid() {
 			return fmt.Errorf("invalid recovery record %q; inspect before syncing", name)
 		}
-		if len(selected) > 0 && !selected[r.Path] && !(syncing && overlapsSelection(r.Path, selected)) {
-			// Another selected file may depend on an interrupted directory
-			// creation. The plan can check its baseline without rendering
-			// the unfinished file or changing the selection.
-			for _, parent := range r.Parents {
-				for path := range selected {
-					if strings.HasPrefix(path, parent+"/") {
-						if j.sharedParents == nil {
-							j.sharedParents = make(map[string]string)
-						}
-						j.sharedParents[parent] = r.Path
-					}
-				}
-			}
+		r.name = name
+		j.pending = append(j.pending, &r)
+		if len(selected) > 0 && !selected[r.Path] {
 			continue
 		}
-		r.name, j.current = name, &r
+		j.current = &r
 		report.Recovery = append(report.Recovery, r.Recovery)
 	}
 	return nil
@@ -275,6 +252,9 @@ func (j *journal) begin(cfg config, item Change, earlier, later []string) error 
 				r.Parents = append(r.Parents, filepath.ToSlash(p))
 			}
 		}
+	}
+	if j.snapshot != nil {
+		r.SnapshotID = j.snapshot.manifest.ID
 	}
 	if !r.valid() {
 		return errors.New("invalid sync intent")
@@ -340,4 +320,38 @@ func (r intent) checkStage(cfg config) error {
 		return err
 	}
 	return fmt.Errorf("review retained files at %q before recovery", r.Stage)
+}
+
+// Legacy records have no snapshot. They must still be reconciled with
+// recover. A modern interrupted batch can instead rewind its own snapshot.
+func (j *journal) checkRewind(cfg config, selector string, snapshots []SnapshotInfo) error {
+	for _, r := range j.pending {
+		if r.SnapshotID == "" || r.Home != cfg.DestDir || r.Checkout != cfg.WorkingTree ||
+			(selector != r.SnapshotID && selector != activeDir) {
+			return errors.New("unfinished write; inspect with recover before restoring")
+		}
+		if err := r.checkStage(cfg); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(snapshots, func(s SnapshotInfo) bool {
+			return s.Status == snapStatusInProgress && s.ID == r.SnapshotID && slices.Contains(s.Paths, r.Path)
+		}) {
+			return errors.New("no matching interrupted snapshot; inspect with recover")
+		}
+	}
+	return nil
+}
+
+// Called after verifying the complete rewind. A crash while removing records
+// leaves the active bundle and the interrupted snapshot for another attempt.
+func (j *journal) clearRestored(id string) error {
+	for _, r := range j.pending {
+		if r.SnapshotID != id {
+			return errors.New("unexpected recovery record during restore")
+		}
+		if err := j.clear(r); err != nil {
+			return err
+		}
+	}
+	return nil
 }

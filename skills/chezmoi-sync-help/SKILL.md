@@ -1,7 +1,7 @@
 ---
 name: chezmoi-sync-help
 description: >-
-  Choose chezmoi-sync commands and options to inspect, preview, or sync
+  Choose chezmoi-sync commands and options to inspect, preview, sync, or restore
   managed files.
 ---
 # chezmoi-sync
@@ -14,10 +14,12 @@ description: >-
 | `chezmoi-sync update` | Pull the source checkout without changing home files. |
 | `chezmoi-sync sync --dry-run [path ...]` | Check selected changes without writing files. |
 | `chezmoi-sync sync --apply [path ...]` | Write and verify the reviewed changes. |
+| `chezmoi-sync restore 1` | Preview restoring the latest full snapshot. |
+| `chezmoi-sync restore --apply ID` | Apply the preview using the reported snapshot ID. |
 | `chezmoi-sync recover path` | Check one unfinished write without changing anything. |
 | `chezmoi-sync recover --apply path` | Confirm or repair the recorded baseline after review. |
 
-Omitting paths selects all pending changes.
+Omitting paths on `sync` selects all pending changes. Put options before paths or snapshot selectors.
 
 ## Quick lookup
 
@@ -41,10 +43,19 @@ Omitting paths selects all pending changes.
 - In a sync report, `checked` indicates preflight success. `applied` lists verified writes. `unverified` lists writes needing inspection, including templates invalidated by later writes. `failed` identifies an attempted file that was not installed. `skipped` lists later paths that were never attempted.
 - After writing, a full sync checks for additional changes such as a previously clean template with a changed input. It lists these in `remaining` and exits with an error so you can review them. An explicit selection stays within its original scope. If the final status check fails, the report moves writes to `unverified` and retains any other pending changes already observed. Inspect the paths again after resolving the error.
 
+## Restore the full local inventory
+
+1. Close other writers and run `chezmoi-sync status --json`. Positions 1 through 3 in `snapshots` are newest first. A preview, no-op or failed capture leaves these positions unchanged. Keep the private snapshot data outside Git. Even encrypted sources may have plaintext home copies.
+2. Run `chezmoi-sync restore --json 1` and review `restore_id`, `restore` and `later_edits`. A preview saves a confirmation record without changing managed files. Review home and source creates, replacements and removals along with baseline changes. The restore covers every recorded local entry, including unselected paths and manual-review entries. External content, newer managed paths, unmanaged files and Git history stay outside the restore.
+3. To confirm, substitute the displayed ID in `chezmoi-sync restore --apply ID`. Back up any edits you want to keep first. Use `--force` with `--apply` only to discard the displayed later edits. A missing preview, changed mapping, changed snapshot or change since preview requires fresh inspection. Only the most recent preview is current.
+4. Run `chezmoi-sync status` again. Restoring both sides and the saved baseline can make the original sync direction appear again. No sync runs automatically.
+
+If restore stops, keep `.chezmoi-sync/active` intact. Preview the original ID again to retry, or preview `chezmoi-sync restore active` to return to the state immediately before the restore. Confirm the chosen preview as above. Multiple file changes are sequential and can be interrupted.
+
 ## Recover an interrupted write
 
-1. Stop other writers. Keep the private `.chezmoi-sync` directory in the destination root intact. Run `chezmoi-sync status --json` to see `recovery` records even if both files now match. An interruption can leave several records. Inspect and confirm each path separately. An unfinished path blocks a full sync, update and sync selections that include it, its ancestors or its descendants. If `parents` lists a directory whose baseline is missing, writes under it are also blocked. Unrelated paths can still be selected explicitly.
-2. Check `path`, `action`, `earlier` and `later` for the interrupted batch. The `stage` location is relative to the home directory for `apply` and the Git working tree for `re-add`. It may already be gone. If present, compare `original` and `new` with both live files. Preserve any edits and move the retained directory somewhere safe outside the checkout. Never commit staged copies.
+1. Stop other writers. Keep the private `.chezmoi-sync` directory in the destination root intact. Run `chezmoi-sync status --json` to see `recovery` records even if both files now match. An interruption can leave several records. Inspect and confirm each path separately. An unfinished write blocks every sync and update. For a sync with an `in_progress` snapshot, you can instead preview and restore that exact ID to rewind the batch. Legacy records require the steps below.
+2. Check `path`, `action`, `earlier` and `later` for the interrupted batch. The `stage` location is relative to the home directory for `apply` and the Git working tree for `re-add`. It may already be gone. For a legacy staging directory, compare `original` and `new` with both live files. Preserve any edits and move the retained directory somewhere safe outside the checkout. Never commit staged copies.
 3. Run `chezmoi-sync recover path` using the home path. If a file is missing, its permissions changed or the files disagree, decide which changes to keep. Reconcile the files and any listed parents manually and verify the intended state with chezmoi before retrying recovery. A missing name might be an intentional deletion.
 4. When the check passes, run `chezmoi-sync recover --apply path`. It confirms the current baseline or records the exact checked result when the previous baseline is still intact. If you have already completed a removal in chezmoi, both files, the mapping, the staging directory and the baseline must all be absent. Recovery does not copy, remove or roll back either file. It lists the confirmed path in `recovered`.
 5. Run `chezmoi-sync status` again and preview the paths you still want. A new sync makes a new plan and can include edits made since the interruption.

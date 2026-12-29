@@ -365,10 +365,12 @@ func TestSyncPolicies(t *testing.T) {
 			for _, result := range []report{plan, preview, apply} {
 				result.expect(t, false, "incomplete managed")
 			}
-			s.json(t, "sync", "--apply", "a").expect(t, true, "", "a")
+			s.json(t, "sync", "--dry-run", "a").expect(t, true, "")
+			s.json(t, "sync", "--apply", "a").expect(t, false, "incomplete managed")
+			wantMissing(t, s.home, "a")
 			s.json(t, "status").expect(t, false, "incomplete managed")
 			save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\nb\n")
-			s.json(t, "status").plan(t, "apply z")
+			s.json(t, "status").plan(t, "apply a", "apply z")
 		})
 	}
 	for _, kind := range []string{"invalid manifest", "unreadable", "nested pattern"} {
@@ -492,7 +494,10 @@ func TestSyncPolicies(t *testing.T) {
 			if baseline() != before || len(r.Unverified)+len(r.Recovery) > 0 {
 				t.Error("recorded a write to a stale mapping")
 			}
-			r.expect(t, true, "changed since planning")
+			r.expect(t, false, "source mapping changed")
+			if len(snapshotIDs(t, s)) != 0 {
+				t.Error("stale mapping consumed a snapshot slot")
+			}
 		})
 		t.Run("active config alias "+direction, func(t *testing.T) {
 			s := newSandbox(t, bin)

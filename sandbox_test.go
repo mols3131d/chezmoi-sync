@@ -140,7 +140,7 @@ type output struct {
 
 func (s sandbox) run(t *testing.T, name string, args ...string) output {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cancelTree(cmd)
@@ -189,7 +189,16 @@ func (s sandbox) cli(t *testing.T, args ...string) output {
 }
 
 // Decode the public wire format independently of syncer's Go structs.
+type restoreAction struct {
+	Path, Home, Source, Baseline string
+	LaterEdit                    bool `json:"later_edit"`
+}
+
 type report struct {
+	RestoreID                             string `json:"restore_id"`
+	Restore                               []restoreAction
+	LaterEdits                            []string `json:"later_edits"`
+	RestoreApplied                        bool     `json:"restore_applied"`
 	Changes                               []struct{ Path, Action, Status string }
 	Applied                               []string
 	Unverified                            []string

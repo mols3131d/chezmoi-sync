@@ -171,6 +171,10 @@ func (s sourceInventory) special(source string) bool {
 	if strings.HasPrefix(filepath.Base(source), "modify_") {
 		return true
 	}
+	return s.inExternalDir(source)
+}
+
+func (s sourceInventory) inExternalDir(source string) bool {
 	for dir := filepath.Dir(source); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		if _, external := s.externalDirs[dir]; external {
 			return true

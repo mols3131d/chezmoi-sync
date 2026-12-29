@@ -28,7 +28,7 @@ func TestJournalMetadata(t *testing.T) {
 		}
 	}
 	put(t, filepath.Join(home, stateDir, "run-broken.json"), "{")
-	if err := j.load(nil, false, &Report{}); err == nil || !strings.Contains(err.Error(), "invalid recovery") {
+	if err := j.load(nil, &Report{}); err == nil || !strings.Contains(err.Error(), "invalid recovery") {
 		t.Fatalf("accepted a truncated record: %v", err)
 	}
 }
@@ -140,6 +140,23 @@ func TestInterruptedReplacement(t *testing.T) {
 				t.Fatal(err)
 			}
 			j.close()
+			// A pre-snapshot record also blocks unrelated writes and restore.
+			put(t, filepath.Join(f.src, "unrelated"), "later\n")
+			for _, req := range []Request{
+				{Command: "sync", Apply: true, Paths: []string{"unrelated"}},
+				{Command: "update"},
+				{Command: "restore", Apply: true, Paths: []string{"1"}},
+			} {
+				if _, err := f.Run(req); err == nil || !strings.Contains(err.Error(), "recover") {
+					t.Fatalf("legacy record failed to block %s: %v", req.Command, err)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(f.dest, "unrelated")); !os.IsNotExist(err) {
+				t.Fatal("wrote an unrelated file during recovery")
+			}
+			if err := os.Remove(filepath.Join(f.src, "unrelated")); err != nil {
+				t.Fatal(err)
+			}
 			for _, paths := range [][]string{nil, {"example"}} {
 				status, err := f.Run(Request{Command: "status", Paths: paths})
 				if err != nil || len(status.Recovery) != 1 || !slices.Equal(status.Recovery[0].Earlier, []string{"earlier"}) ||

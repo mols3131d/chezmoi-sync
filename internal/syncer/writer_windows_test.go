@@ -36,9 +36,9 @@ func TestPublishRefusesDeleteSharingWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	written, err := publish(testRoot(t, dir), path, []byte("synced"), 0o600, digest([]byte("before")), info.Mode().Perm())
-	if written || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-		t.Fatalf("expected sharing violation, got written=%t, err=%v", written, err)
+	err = checkGuard(t, testRoot(t, dir), path, info.Mode().Perm())
+	if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("expected sharing violation, got %v", err)
 	}
 	expect(t, path, "before")
 	if _, err := editor.WriteAt([]byte("edited"), 0); err != nil {
@@ -81,4 +81,22 @@ func TestWriterGuardRejectsSymlink(t *testing.T) {
 		guard.Close()
 		t.Fatal("guard followed symlink")
 	}
+}
+
+// A successful apply must replace the checked name while the guard stays
+// open. Writing in place would also overwrite the unmanaged hard link.
+func TestGuardedReplacementPreservesOtherNames(t *testing.T) {
+	f := setup(t)
+	f.baseline(t, "example")
+	target := filepath.Join(f.dest, "example")
+	alias := filepath.Join(f.dest, "unmanaged")
+	if err := os.Link(target, alias); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	put(t, filepath.Join(f.src, "example"), "replacement\n")
+	if _, err := f.Run(Request{Command: "sync", Apply: true}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, target, "replacement\n")
+	expect(t, alias, "original\n")
 }

@@ -463,6 +463,28 @@ func TestSyncContracts(t *testing.T) {
 			wantMissing(t, s.home, "sub/new")
 		})
 	}
+	t.Run("F07 reject corrupt private re-add", func(t *testing.T) {
+		s := newSandbox(t, bin)
+		s.baseline(t, "example")
+		before := s.entryState(t, "example")
+		save(t, s.home, "example", "edited\n")
+		probe := s.probe(t, "corrupt-capture")
+		probe.env = append(probe.env, "TEST_SYNC_WATCH_TARGET="+filepath.Join(s.src, "example"))
+		r := probe.json(t, "sync", "--apply")
+		calls := probe.calls(t)
+		if !strings.Contains(calls, "corrupted private capture") {
+			t.Fatal("did not exercise the private re-add output check")
+		}
+		if strings.Contains(calls, "unscanned content") || strings.Contains(calls, "state set") {
+			t.Error("published unchecked bytes or wrote the live baseline")
+		}
+		checkFile(t, s.src, "example", "before\n")
+		checkFile(t, s.home, "example", "edited\n")
+		if before == "" || s.entryState(t, "example") != before {
+			t.Error("expected the original baseline to remain intact")
+		}
+		r.expect(t, true, "re-add did not preserve the scanned bytes")
+	})
 	for _, side := range []string{"home", "source"} {
 		t.Run("F07 save during re-add "+side, func(t *testing.T) {
 			s := newSandbox(t, bin)
