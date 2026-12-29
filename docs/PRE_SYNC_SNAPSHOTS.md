@@ -1,6 +1,6 @@
 # Pre-sync snapshots and restore
 
-[Issue #2](https://github.com/mols3131d/chezmoi-sync/issues/2) covers delegated file installation and the latest three completed write snapshots. See the [command reference](../skills/chezmoi-sync-help/SKILL.md#restore-the-full-local-inventory) for preview and confirmation steps.
+[Issue #2](https://github.com/mols3131d/chezmoi-sync/issues/2) covers delegated file installation and pre-sync snapshots. See the [command reference](../skills/chezmoi-sync-help/SKILL.md#restore-the-full-local-inventory) for preview and confirmation steps.
 
 **A selection limits writes. A snapshot covers the whole local inventory.** For example, syncing `cfg/a` must leave a conflict in `cfg/b` untouched. Restoring that snapshot later must show any edits to `cfg/b` that the user would lose.
 
@@ -60,14 +60,22 @@ On Windows, chezmoi writes existing files in place. The open handle that protect
 
 For `sync --apply` with changes, commit a self-contained `.chezmoi-sync/snapshots/<id>/` before the first live mutation, including parent creation. Keep this directory outside managed paths and Git. Use private directories (0700) and files (0600), or a private inherited Windows ACL. On Windows, use a home and temporary directory accessible only to the intended account. Home files can contain plaintext even when their sources are encrypted.
 
-- Build the **full** local inventory even for a single selection. Check for incomplete `managed` results independently of the selected paths. On any inventory or capture failure, report the path and reason and retain the previous three snapshots.
+- Build the **full** local inventory even for a single selection. Check for incomplete `managed` results independently of the selected paths. On any inventory or capture failure, report the path and reason and retain all previous snapshots.
 - Record both roots and the `in_progress` state in `manifest.json`. For each entry record its mapping, presence, type, permissions, missing parents and original file and parent baselines, including absence. Store raw source and home contents or link targets separately in `blobs/<sha256>`. Capture local conflicts, templates, `encrypted_`, `symlink_`, `create_` and `modify_` entries without decrypting or executing them.
 - Block archive and templated external manifests before discovery. Exclude safe external files, Git repositories and `external_` trees. Leave Git history and unmanaged paths alone.
-- Record verified post-sync digests for both sides, including unselected entries, to identify later edits. Mark the snapshot complete only after final verification. Prune the oldest completed snapshot only after its replacement is complete. Previews, no-ops and failed captures consume no slots.
+- Record verified post-sync digests for both sides, including unselected entries, to identify later edits. Mark the snapshot complete only after final verification. Previews, no-ops and failed captures consume no slots.
+
+## Snapshot retention
+
+By default, each destination keeps the **three newest completed write snapshots**. To keep more or fewer, put a single decimal integer (for example, `10`) in `.chezmoi-sync/snapshot-retention` under the destination root. Use a regular file of at most 64 bytes, with a value from 1 to 2147483647. Surrounding whitespace is allowed. Remove the file to return to three. An unreadable or invalid setting stops the command before managed writes or pruning. Correct the setting before retrying.
+
+Each command reads the limit once. Lowering it immediately hides older completed snapshots from the list and from restore by position or ID, even after a preview. Raising it again before the next completed write makes them available again. Only completion of a new write snapshot, including completion through recovery, removes excess history. Listing, preview, restore, no-op syncs and failed captures never rotate history.
+
+An `in_progress` snapshot and the `active` restore bundle do not count toward the limit and are never pruned. If a lower limit hides the original target of an interrupted restore, raise the limit to retry that target or rewind with `active`.
 
 ## Restore and interruption
 
-Resolve positions 1 through 3, newest first, to a stable snapshot ID. Preview the complete set of creates, replacements, removals and baseline changes. Highlight edits since the recorded post-sync state. Bind confirmation to the ID and the live state seen in the preview. A later sync can change what position 1 means.
+Resolve the listed positions, starting at 1 for the newest completed snapshot, to a stable snapshot ID. Preview the complete set of creates, replacements, removals and baseline changes. Highlight edits since the recorded post-sync state. Bind confirmation to the ID and the live state seen in the preview. A later sync can change what position 1 means.
 
 Before writing, validate all blobs, roots, mappings, parent paths, permissions and baselines under the lock. Stop if the snapshot changed or disappeared, any live input drifted, or a restore would touch an external or newly managed path. Consent to discard a displayed edit never covers a later edit.
 

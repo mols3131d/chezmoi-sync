@@ -22,7 +22,7 @@ On Linux, a file with special permission bits, user extended attributes, a POSIX
 
 ## Restore a snapshot
 
-Every write sync saves the entire local managed inventory, even if you select just one file. The last three completed snapshots can contain plaintext secrets. Keep the destination’s private `.chezmoi-sync` directory out of version control and restrict access to your account.
+Every write sync saves the entire local managed inventory, even if you select just one file. Snapshots can contain plaintext secrets. Each destination has its own [retention limit](docs/PRE_SYNC_SNAPSHOTS.md#snapshot-retention), which defaults to three completed snapshots. Keep the destination’s private `.chezmoi-sync` directory out of version control and restrict access to your account.
 
 Run `chezmoi-sync status` to list snapshots and `chezmoi-sync restore 1` to preview the newest one. Check **both** home and source changes, including edits to unselected files. To confirm, use `chezmoi-sync restore --apply 1`. If the preview warns about later edits, save anything you want to keep before adding `--force`. Changes since the preview require a new preview.
 

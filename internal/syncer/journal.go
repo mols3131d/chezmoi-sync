@@ -87,11 +87,12 @@ type intent struct {
 }
 
 type journal struct {
-	dir      *os.Root
-	lock     *os.File
-	current  *intent
-	snapshot *snapshotHandle
-	pending  []*intent
+	dir           *os.Root
+	snapshotLimit int
+	lock          *os.File
+	current       *intent
+	snapshot      *snapshotHandle
+	pending       []*intent
 }
 
 func (j *journal) close() {
@@ -156,6 +157,10 @@ func openJournal(home *os.Root, write bool) (*journal, error) {
 		} else {
 			err = j.check(home)
 		}
+	}
+	// Pin one policy for listing, restore selection and rotation throughout the command.
+	if err == nil {
+		j.snapshotLimit, err = readSnapshotLimit(j.dir)
 	}
 	if err != nil {
 		j.close()

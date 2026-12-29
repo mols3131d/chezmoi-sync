@@ -91,7 +91,7 @@ Examples
   chezmoi-sync sync --dry-run .gitconfig
   chezmoi-sync sync --apply .gitconfig`,
 
-	"restore": `chezmoi-sync restore [--dry-run | --apply [--force]] [--json] <1|2|3|id|active>
+	"restore": `chezmoi-sync restore [--dry-run | --apply [--force]] [--json] <position|id|active>
 
 Preview all local home, source and baseline changes. Position 1 is the
 newest completed snapshot. Use status to list snapshots. The preview
