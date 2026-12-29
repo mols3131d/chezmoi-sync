@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"syscall"
 )
 
 // Publish through a retained parent handle. Never chmod through an old link,
@@ -152,7 +151,7 @@ func restoreDirectory(cfg config, parents parentSnapshot, path string, want dirS
 	// Only a parent created by that write may be pruned. A later unmanaged
 	// child keeps the directory alive even after every tracked file is gone.
 	if err := dir.Remove(name); err != nil {
-		if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
+		if errors.Is(err, os.ErrExist) {
 			return nil
 		}
 		return err
