@@ -60,7 +60,7 @@ For example, if you edited `~/.gitconfig` in a POSIX shell, use the home path fo
 
 ## Restore the full local inventory
 
-1. Close other writers and run `chezmoi-sync status --json`. Positions 1 through 3 in `snapshots` are newest first. A preview, no-op or failed capture leaves these positions unchanged. Keep the private snapshot data outside Git. Even encrypted sources may have plaintext home copies.
+1. Close other writers and run `chezmoi-sync status --json`. Completed snapshots are numbered newest first, up to the [retention limit](../../docs/PRE_SYNC_SNAPSHOTS.md#snapshot-retention) (default 3). A preview, no-op or failed capture leaves these positions unchanged. Keep the private snapshot data outside Git. Even encrypted sources may have plaintext home copies.
 2. Run `chezmoi-sync restore --json 1` and review `restore_id`, `restore` and `later_edits`. A preview saves a confirmation record without changing managed files. Review home and source creates, replacements and removals along with baseline changes. The restore covers every recorded local entry, including unselected paths and manual-review entries. External content, newer managed paths, unmanaged files and Git history stay outside the restore.
 3. To confirm, substitute the displayed ID in `chezmoi-sync restore --apply ID`. Back up any edits you want to keep first. Use `--force` with `--apply` only to discard the displayed later edits. A missing preview, changed mapping, changed snapshot or change since preview requires fresh inspection. Only the most recent preview is current.
 4. Run `chezmoi-sync status` again. Restoring both sides and the saved baseline can make the original sync direction appear again. No sync runs automatically.

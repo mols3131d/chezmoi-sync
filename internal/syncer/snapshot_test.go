@@ -107,7 +107,7 @@ func TestSnapshotPruneKeepsInterrupted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := pruneSnapshots(root); err != nil {
+	if err := pruneSnapshots(root, defaultSnapshotLimit); err != nil {
 		t.Fatal(err)
 	}
 	retained, err := loadSnapshots(root)
