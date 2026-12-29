@@ -104,10 +104,6 @@ func (c Client) Run(req Request) (Report, error) {
 	if j.dir != nil {
 		cfg.journal = j
 	}
-	if req.Command == "snapshot list" {
-		err = result.readSnapshots(cfg)
-		return result, err
-	}
 	// Every write snapshots the full inventory, including unselected files.
 	recordsFor := selected
 	if req.Command == "sync" {
@@ -118,6 +114,9 @@ func (c Client) Run(req Request) (Report, error) {
 	}
 	if err := result.readSnapshots(cfg); err != nil {
 		return result, err
+	}
+	if req.Command == "snapshot list" {
+		return result, nil
 	}
 	if len(result.Recovery) > 0 && req.Command == "restore" {
 		if err := j.checkRewind(cfg, req.Paths[0], result.Snapshots); err != nil {

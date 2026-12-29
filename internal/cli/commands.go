@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -73,6 +74,22 @@ func usageError(stderr io.Writer, err error) int {
 // Parse only common flags before the command. Cobra's default lookup can
 // otherwise forward --apply=true from a parent to a writing subcommand.
 func commandArgs(root *cobra.Command, args []string) ([]string, error) {
+	// Completion receives unfinished words, not an executable request.
+	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
+		return args, nil
+	}
+
+	// pflag silently drops test.* at any step of a shorthand cluster.
+	// Losing the only target would turn a selected sync into a full sync.
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if short, ok := strings.CutPrefix(arg, "-"); ok && strings.HasPrefix(strings.TrimLeft(short, "nvh"), "test.") {
+			return nil, fmt.Errorf("unknown flag %q (use -- before a literal path)", arg)
+		}
+	}
+
 	var names []string
 	for cmd := root; ; {
 		cmd.InitDefaultHelpFlag()

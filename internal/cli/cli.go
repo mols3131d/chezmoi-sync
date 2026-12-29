@@ -40,12 +40,6 @@ func printReport(stdout, stderr io.Writer, r syncer.Report, opts reportOptions) 
 	}
 	printChanges(stdout, r, opts)
 	printSnapshots(stdout, r, opts)
-	if opts.command == "snapshot list" && r.Error == "" {
-		if len(r.Snapshots) == 0 {
-			fmt.Fprintln(stdout, "No snapshots available.")
-		}
-		return
-	}
 	if r.RestoreID != "" {
 		fmt.Fprintln(stdout, "restore target:", r.RestoreID)
 		for _, a := range r.Restore {
@@ -70,6 +64,10 @@ func printReport(stdout, stderr io.Writer, r syncer.Report, opts reportOptions) 
 	}
 	if r.Error != "" {
 		fmt.Fprintln(stderr, "chezmoi-sync:", r.Error)
+	} else if opts.command == "snapshot list" {
+		if len(r.Snapshots) == 0 {
+			fmt.Fprintln(stdout, "No snapshots available.")
+		}
 	} else if r.RestoreID != "" {
 		if r.RestoreApplied {
 			fmt.Fprintln(stdout, "Restore verified.")

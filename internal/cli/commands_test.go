@@ -36,6 +36,12 @@ func TestCommandErrors(t *testing.T) {
 		})
 	}
 	for _, args := range []string{
+		"-test.conf sync --apply --json",
+		"-vtest.conf sync --apply --json",
+		"sync -test.conf file --apply --json",
+		"sync file -vvtest.conf --apply --json",
+		"sync file --json -nvtest.run=ignored",
+		"snapshot -test.conf restore 1 --apply",
 		"sync file --json --force",
 		"snapshot restore 1 --json --apply=bad",
 		"snapshot list --json --unknown",
@@ -95,6 +101,7 @@ func TestCompletion(t *testing.T) {
 		want string
 	}{
 		{[]string{"snapshot", ""}, "restore"},
+		{[]string{"sync", "-test.conf"}, ":4"},
 		{[]string{"snapshot", "restore", "1", "--f"}, "--force"},
 		{[]string{"sync", "file", "--a"}, "--apply"},
 		{[]string{"status", "--path-style", "a"}, "absolute"},
@@ -148,11 +155,16 @@ func TestSnapshotDisplayPaths(t *testing.T) {
 	opts := reportOptions{command: "snapshot list", destDir: t.TempDir()}
 	r := syncer.Report{Snapshots: []syncer.SnapshotInfo{{Index: 4, ID: "older", Status: "complete", Paths: []string{"my file"}}}}
 	var out, diag bytes.Buffer
+	r.Recovery = []syncer.Recovery{{Path: "pending", Action: "apply", Stage: "saved"}}
 	printReport(&out, &diag, r, opts)
+	if !strings.Contains(out.String(), "unfinished apply: "+opts.path("pending")) {
+		t.Fatal(out.String())
+	}
 	if !strings.Contains(out.String(), "4 older") || !strings.Contains(out.String(), opts.path("my file")) || strings.Contains(out.String(), "No pending") {
 		t.Fatal(out.String())
 	}
 	out.Reset()
+	r.Recovery = nil
 	opts.command = "restore"
 	r.RestoreID = "older"
 	r.Restore = []syncer.RestoreAction{{Path: "my file", LaterEdit: true}}

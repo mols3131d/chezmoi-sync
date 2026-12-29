@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -28,6 +30,69 @@ func (s sandbox) trailingJSON(t *testing.T, args ...string) commandReport {
 
 func TestCLICommands(t *testing.T) {
 	bin := buildCLI(t)
+	for _, flag := range []string{"-test.conf", "-vtest.conf"} {
+		t.Run("reject "+flag, func(t *testing.T) {
+			t.Parallel()
+			s := newSandbox(t, bin)
+			save(t, s.src, flag, "literal\n")
+			save(t, s.src, "other", "unrelated\n")
+			got := s.cli(t, "sync", flag, "--apply", "--json")
+			if got.code != 2 || got.stdout != "" || got.stderr == "" {
+				t.Errorf("unexpected streams: %+v", got)
+			}
+			wantMissing(t, s.home, "other")
+			wantMissing(t, s.home, flag)
+			wantMissing(t, s.home, ".chezmoi-sync")
+		})
+	}
+	t.Run("literal test flag", func(t *testing.T) {
+		t.Parallel()
+		s := newSandbox(t, bin)
+		save(t, s.src, "-test.conf", "literal\n")
+		save(t, s.src, "other", "unrelated\n")
+		preview := s.json(t, "sync", "--", "-test.conf")
+		preview.expect(t, true, "")
+		preview.plan(t, "apply -test.conf")
+		wantMissing(t, s.home, "-test.conf")
+		s.json(t, "sync", "--apply", "--", "-test.conf").expect(t, true, "", "-test.conf")
+		checkFile(t, s.home, "-test.conf", "literal\n")
+		wantMissing(t, s.home, "other")
+	})
+	t.Run("list legacy recovery", func(t *testing.T) {
+		t.Parallel()
+		s := newSandbox(t, bin)
+		dir := filepath.Join(s.home, ".chezmoi-sync")
+		record, err := json.Marshal(map[string]any{
+			"Version": 1, "Home": s.home, "Checkout": s.src, "Source": filepath.Join(s.src, "pending"),
+			"path": "pending", "action": "apply", "stage": ".chezmoi-sync-stage",
+			"Expected": map[string]string{"type": "file", "contentsSHA256": strings.Repeat("a", 64)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		save(t, dir, "run-test.json", string(record))
+		list := s.probe(t, "observe")
+		for _, args := range [][]string{{"snapshot", "list"}, {"snapshot", "list", "-v"}} {
+			got := list.cli(t, args...)
+			if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "unfinished apply: pending") || strings.Contains(got.stdout, "No pending") {
+				t.Errorf("%v: %+v", args, got)
+			}
+		}
+		got := list.trailingJSON(t, "snapshot", "list")
+		got.expect(t, false, "")
+		if len(got.Snapshots) != 0 || len(got.Recovery) != 1 || got.Recovery[0].Action != "apply" || got.Recovery[0].Path != "pending" {
+			t.Errorf("unexpected recovery: %+v", got)
+		}
+		checkFile(t, dir, "run-test.json", string(record))
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+			t.Fatalf("state changed: %v %v", entries, err)
+		}
+		for _, call := range strings.Fields(list.calls(t)) {
+			if call == "managed" || call == "status" || call == "apply" || call == "re-add" {
+				t.Errorf("unexpected call %q", call)
+			}
+		}
+	})
 	t.Run("literal option and snapshot listing", func(t *testing.T) {
 		t.Parallel()
 		s := newSandbox(t, bin)
