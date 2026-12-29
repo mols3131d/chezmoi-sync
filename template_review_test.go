@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -119,15 +120,42 @@ func TestTemplateReview(t *testing.T) {
 			t.Fatalf("unexpected JSON exit or error for %v: %+v", args, got)
 		}
 	}
+	r := s.json(t, "sync", "--dry-run", "--", filepath.Join(s.home, "ordinary"))
+	r.expect(t, true, "")
+	r.plan(t, "re-add ordinary")
+
+	s.initGit(t)
+	s.git(t, "switch", "-c", "local", "--track", "shared")
+	checkPreview := func(gitState string, wantPreview bool) {
+		t.Helper()
+		got := watched.cli(t, "status", "-v", target, "ordinary")
+		out := got.stdout
+		if got.code != 0 || got.stderr != "" || !slices.Contains(strings.Fields(out), gitState) ||
+			!strings.Contains(out, "MM ordinary  re-add") || strings.Contains(out, "MM conflict") ||
+			!strings.Contains(out, source) ||
+			!strings.Contains(out, "chezmoi diff --reverse -- "+argument) ||
+			!strings.Contains(out, "chezmoi edit --apply=false --watch=false -- "+argument) {
+			t.Fatalf("unexpected review with %s: %+v", gitState, got)
+		}
+		if wantPreview && !strings.Contains(out, "Preview separately: "+separate) {
+			t.Fatalf("missing separate preview: %s", out)
+		}
+		if !wantPreview && (strings.Contains(out, "Preview separately:") || strings.Contains(out, preview)) {
+			t.Fatalf("unexpected separate preview while behind: %s", out)
+		}
+	}
+	checkPreview("behind=0", true)
+	s.git(t, "switch", "shared")
+	s.git(t, "commit", "--allow-empty", "-m", "advance upstream without changing files")
+	s.git(t, "switch", "local")
+	checkPreview("behind=1", false)
+
 	for call := range strings.Lines(watched.calls(t)) {
 		switch strings.TrimSpace(call) {
 		case "edit", "diff", "state set", "re-add", "apply":
 			t.Fatalf("unexpected chezmoi command during review: %s", call)
 		}
 	}
-	r := s.json(t, "sync", "--dry-run", "--", filepath.Join(s.home, "ordinary"))
-	r.expect(t, true, "")
-	r.plan(t, "re-add ordinary")
 	checkFile(t, s.src, "ordinary", "before\n")
 	checkFile(t, s.src, source, raw)
 	checkFile(t, s.home, path, local)
