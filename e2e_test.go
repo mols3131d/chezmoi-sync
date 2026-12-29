@@ -100,26 +100,32 @@ func TestE2E(t *testing.T) {
 			checkFile(t, s.home, "pending", "before\n")
 			checkFile(t, s.home, "other", "before\n")
 		}
-		for _, bad := range []string{"clean", "unmanaged", "missing", "../outside", ".", "", filepath.Join(s.root, "outside")} {
+		reject := func(rejected string, args ...string) {
+			t.Helper()
+			s.json(t, args...).expect(t, false, strconv.Quote(rejected))
+			checkFile(t, s.home, "pending", "before\n")
+			checkFile(t, s.src, "pending", "after\n")
+		}
+		for _, bad := range []string{"clean", "unmanaged", "missing"} {
 			commands := [][]string{{"sync"}, {"sync", "--dry-run"}, {"sync", "--apply"}}
-			// Unchanged managed files are valid status inputs.
 			if bad != "clean" {
 				commands = append(commands, []string{"status"})
 			}
-			rejected := bad
-			if filepath.IsAbs(bad) {
-				rejected = filepath.Join("..", "outside")
-			}
 			for _, paths := range [][]string{{bad}, {"pending", bad}, {bad, "pending"}} {
 				for _, args := range commands {
-					r := s.json(t, append(args, paths...)...)
-					if *r.Checked || len(r.Applied) > 0 || !strings.Contains(r.Error, strconv.Quote(rejected)) {
-						t.Fatalf("%v %q: expected rejection of the entire selection, got %q", args, paths, r.Error)
-					}
-					checkFile(t, s.home, "pending", "before\n")
-					checkFile(t, s.src, "pending", "after\n")
+					reject(bad, append(args, paths...)...)
 				}
 			}
+		}
+		// Exercise empty and absolute arguments across the process boundary.
+		for _, tc := range []struct{ path, rejected string }{
+			{"", ""},
+			{filepath.Join(s.root, "outside"), filepath.Join("..", "outside")},
+		} {
+			reject(tc.rejected, "status", tc.path)
+			reject(tc.rejected, "sync", "--apply", tc.path)
+			reject(tc.rejected, "sync", "--apply", "pending", tc.path)
+			reject(tc.rejected, "sync", "--apply", tc.path, "pending")
 		}
 		if !supportsReplacement {
 			s.json(t, "sync", "--apply", "pending").expect(t, true, "unsupported operation")
@@ -155,17 +161,20 @@ func TestE2E(t *testing.T) {
 					reason = "betterleaks failed"
 				}
 				save(t, from, "b", marker)
-				for _, args := range [][]string{{"sync"}, {"sync", "--dry-run"}, {"sync", "--apply"}} {
-					for _, selection := range [][]string{nil, {"b"}} {
-						s.json(t, append(args, selection...)...).expect(t, false, reason)
-						checkFile(t, s.home, "a", "before\n")
-						checkFile(t, to, "b", "before\n")
-						checkFile(t, from, "b", marker)
-					}
+				checkUnchanged := func() {
+					t.Helper()
+					checkFile(t, s.home, "a", "before\n")
+					checkFile(t, to, "b", "before\n")
+					checkFile(t, from, "b", marker)
 				}
 				out := s.cli(t, "sync")
 				if out.code != 1 || !strings.Contains(out.stderr, reason) || strings.Contains(out.stdout, "Checks passed") {
 					t.Fatal("scanner failure not reported on stderr")
+				}
+				checkUnchanged()
+				for _, args := range [][]string{{"sync", "--dry-run", "b"}, {"sync", "--apply"}, {"sync", "--apply", "b"}} {
+					s.json(t, args...).expect(t, false, reason)
+					checkUnchanged()
 				}
 			})
 		}

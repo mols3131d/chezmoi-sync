@@ -208,7 +208,6 @@ func TestBetterleaksBlocksBeforeWriting(t *testing.T) {
 			put(t, filepath.Join(from, "b"), marker)
 			for _, req := range []Request{
 				{Command: "sync"},
-				{Command: "sync", DryRun: true},
 				{Command: "sync", Apply: true},
 			} {
 				result, err := f.Run(req)

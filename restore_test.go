@@ -38,6 +38,14 @@ func (s sandbox) previewRestore(t *testing.T, selector string, want ...restoreAc
 
 func TestRestore(t *testing.T) {
 	bin := buildCLI(t)
+	checkBaseline := func(t *testing.T, current, original string) {
+		t.Helper()
+		// get-bucket sorts JSON keys differently from state get.
+		var got, want map[string]any
+		if json.Unmarshal([]byte(original), &want) != nil || json.Unmarshal([]byte(current), &got) != nil || !reflect.DeepEqual(got, want) {
+			t.Error("original baseline was not restored")
+		}
+	}
 	for _, direction := range []string{"apply", "re-add"} {
 		t.Run(direction, func(t *testing.T) {
 			requireReplacement(t)
@@ -69,11 +77,7 @@ func TestRestore(t *testing.T) {
 			s.json(t, "restore", "--apply", "--force", id).expect(t, true, "")
 			checkFile(t, s.home, "b", "before\n")
 			checkFile(t, edited, "a", "edited\n")
-			// get-bucket sorts JSON keys differently from state get.
-			var got, want map[string]any
-			if json.Unmarshal([]byte(original), &want) != nil || json.Unmarshal([]byte(s.entryState(t, "a")), &got) != nil || !reflect.DeepEqual(got, want) {
-				t.Error("original baseline was not restored")
-			}
+			checkBaseline(t, s.entryState(t, "a"), original)
 			s.mustStatus(t).plan(t, direction+" a")
 			wantMissing(t, s.home, ".chezmoi-sync/active")
 		})
@@ -134,6 +138,23 @@ func TestRestore(t *testing.T) {
 		}
 		s.mustStatus(t, "cfg/a").plan(t, "apply cfg/a")
 	})
+	t.Run("preserve nonempty parent", func(t *testing.T) {
+		t.Parallel()
+		s := newSandbox(t, bin)
+		save(t, s.src, "cfg/a", "first\n")
+		s.json(t, "sync", "--apply").expect(t, true, "", "cfg/a")
+		save(t, s.home, "cfg/local", "unmanaged\n")
+		id := s.previewRestore(t, "1",
+			restoreAction{Path: "cfg", Home: "rmdir-if-empty", Baseline: "delete"},
+			restoreAction{Path: "cfg/a", Home: "remove", Baseline: "delete"})
+		s.json(t, "restore", "--apply", id).expect(t, true, "")
+		checkFile(t, s.home, "cfg/local", "unmanaged\n")
+		wantMissing(t, s.home, "cfg/a")
+		if s.entryState(t, "cfg/a") != "" || s.entryState(t, "cfg") != "" {
+			t.Fatal("file or parent baseline not deleted")
+		}
+		wantMissing(t, s.home, ".chezmoi-sync/active")
+	})
 	t.Run("interrupted restore", func(t *testing.T) {
 		requireReplacement(t)
 		t.Parallel()
@@ -150,6 +171,30 @@ func TestRestore(t *testing.T) {
 		checkFile(t, s.home, "a", "second\n")
 		s.mustStatus(t).plan(t)
 		wantMissing(t, s.home, ".chezmoi-sync/active")
+	})
+	t.Run("retry interrupted restore by original ID", func(t *testing.T) {
+		requireReplacement(t)
+		t.Parallel()
+		s := newSandbox(t, bin)
+		s.baseline(t, "a")
+		original := s.entryState(t, "a")
+		save(t, s.src, "a", "second\n")
+		s.json(t, "sync", "--apply").expect(t, true, "", "a")
+		id := s.previewRestore(t, "1", restoreAction{Path: "a", Home: "replace", Baseline: "set"})
+		s.probe(t, "fail-state").json(t, "restore", "--apply", id).expect(t, true, "chezmoi state")
+		checkFile(t, s.home, "a", "before\n")
+		if _, err := os.Stat(filepath.Join(s.home, ".chezmoi-sync", "active")); err != nil {
+			t.Fatal(err)
+		}
+		s.previewRestore(t, id, restoreAction{Path: "a", Baseline: "set"})
+		s.json(t, "restore", "--apply", id).expect(t, true, "")
+		checkFile(t, s.home, "a", "before\n")
+		checkFile(t, s.src, "a", "second\n")
+		checkBaseline(t, s.entryState(t, "a"), original)
+		wantMissing(t, s.home, ".chezmoi-sync/active")
+		r := s.json(t, "status")
+		r.expect(t, false, "")
+		r.plan(t, "apply a")
 	})
 	t.Run("active removes parents created by interrupted restore", func(t *testing.T) {
 		requireReplacement(t)
