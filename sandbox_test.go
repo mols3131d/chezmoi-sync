@@ -224,6 +224,10 @@ type report struct {
 		Path, Action, Stage     string
 		Parents, Earlier, Later []string
 	}
+	Snapshots []struct {
+		Index      int
+		ID, Status string
+	}
 	Checked *bool
 	Error   string
 	Git     *struct {
@@ -235,6 +239,11 @@ type report struct {
 func (s sandbox) json(t *testing.T, args ...string) report {
 	t.Helper()
 	argv := append([]string{args[0], "--json"}, args[1:]...)
+	return s.jsonReport(t, argv...)
+}
+
+func (s sandbox) jsonReport(t *testing.T, argv ...string) report {
+	t.Helper()
 	result := s.cli(t, argv...)
 	var r report
 	if err := json.Unmarshal([]byte(result.stdout), &r); err != nil || result.stderr != "" || r.Checked == nil {
