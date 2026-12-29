@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -141,26 +142,40 @@ func TestReportWarningsAndDisplayPaths(t *testing.T) {
 	}
 	var out, diag bytes.Buffer
 	printReport(&out, &diag, r, opts)
-	for _, want := range []string{"behind=1", "conflicted=true", "unsafe", "unfinished restore", "?? " + opts.path("file"), "inspect with recover", "original checkout", "written, recheck: " + opts.path("uncertain"), "verified: " + opts.path("ok"), "write failed: " + opts.path("failed"), "not attempted: " + opts.path("skipped"), "changed after sync: " + opts.path("remaining"), opts.path("parent"), opts.path("earlier"), opts.path("later")} {
+	for _, want := range []string{
+		"behind=1", "conflicted=true", "unsafe", "unfinished restore",
+		"?? " + filepath.Join(root, "file"),
+		"inspect with recover", "original checkout",
+		"written, recheck: " + filepath.Join(root, "uncertain"),
+		"verified: " + filepath.Join(root, "ok"),
+		"write failed: " + filepath.Join(root, "failed"),
+		"not attempted: " + filepath.Join(root, "skipped"),
+		"changed after sync: " + filepath.Join(root, "remaining"),
+		filepath.Join(root, "parent"),
+		filepath.Join(root, "earlier"),
+		filepath.Join(root, "later"),
+	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in %q", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "prior") || strings.Contains(out.String(), opts.path("saved")) || diag.String() != "chezmoi-sync: review required\n" {
+	if strings.Contains(out.String(), "prior") || strings.Contains(out.String(), filepath.Join(root, "saved")) || diag.String() != "chezmoi-sync: review required\n" {
 		t.Fatalf("unexpected streams %q %q", out.String(), diag.String())
 	}
 }
 
 func TestSnapshotDisplayPaths(t *testing.T) {
-	opts := reportOptions{command: "snapshot list", destDir: t.TempDir()}
+	root := t.TempDir()
+	myFile := filepath.Join(root, "my file")
+	opts := reportOptions{command: "snapshot list", destDir: root}
 	r := syncer.Report{Snapshots: []syncer.SnapshotInfo{{Index: 4, ID: "older", Status: "complete", Paths: []string{"my file"}}}}
 	var out, diag bytes.Buffer
 	r.Recovery = []syncer.Recovery{{Path: "pending", Action: "apply", Stage: "saved"}}
 	printReport(&out, &diag, r, opts)
-	if !strings.Contains(out.String(), "unfinished apply: "+opts.path("pending")) {
+	if !strings.Contains(out.String(), "unfinished apply: "+filepath.Join(root, "pending")) {
 		t.Fatal(out.String())
 	}
-	if !strings.Contains(out.String(), "4 older") || !strings.Contains(out.String(), opts.path("my file")) || strings.Contains(out.String(), "No pending") {
+	if !strings.Contains(out.String(), "4 older") || !strings.Contains(out.String(), myFile) || strings.Contains(out.String(), "No pending") {
 		t.Fatal(out.String())
 	}
 	out.Reset()
@@ -171,7 +186,7 @@ func TestSnapshotDisplayPaths(t *testing.T) {
 	r.Restored = []string{"done"}
 	r.LaterEdits = []string{"my file"}
 	printReport(&out, &diag, r, opts)
-	if !strings.Contains(out.String(), opts.path("my file")) || !strings.Contains(out.String(), "restored: "+opts.path("done")) || !strings.Contains(out.String(), "--force older") {
+	if !strings.Contains(out.String(), myFile) || !strings.Contains(out.String(), "restored: "+filepath.Join(root, "done")) || !strings.Contains(out.String(), "--force older") {
 		t.Fatal(out.String())
 	}
 }

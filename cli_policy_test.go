@@ -22,6 +22,8 @@ func TestCLIPolicy(t *testing.T) {
 		// USERPROFILE in the subprocess environment pointed at the destination.
 		outside := s
 		outside.home = s.root
+		// Flag conflicts fail before path selection. Check that each -n position
+		// keeps the absolute path selected and leaves "other" out of the plan.
 		for _, args := range [][]string{
 			{"sync", "-n", abs},
 			{"sync", abs, "-n"},
