@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,15 +42,8 @@ func TestSnapshotConfiguredRetention(t *testing.T) {
 	s.json(t, "restore", "--apply", "--force", ids[0]).expect(t, false, "unknown snapshot")
 	s.json(t, "restore", "2").expect(t, false, "unknown snapshot")
 	s.json(t, "restore", ids[2]).expect(t, false, "unknown snapshot")
-	var status struct {
-		Snapshots []struct {
-			Index int
-			ID    string
-		}
-	}
-	if err := json.Unmarshal([]byte(s.tool(t, s.bin, "status", "--json")), &status); err != nil {
-		t.Fatal(err)
-	}
+	status := s.json(t, "status")
+	status.expect(t, false, "")
 	if len(status.Snapshots) != 1 || status.Snapshots[0].Index != 1 || status.Snapshots[0].ID != ids[3] {
 		t.Fatalf("unexpected visible snapshots %v", status.Snapshots)
 	}

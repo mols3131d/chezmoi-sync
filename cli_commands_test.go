@@ -8,24 +8,10 @@ import (
 	"testing"
 )
 
-type commandReport struct {
-	report
-	Snapshots []struct {
-		Index      int
-		ID, Status string
-	}
-}
-
 // Exercise a trailing --json, including after a nested command's selector.
-func (s sandbox) trailingJSON(t *testing.T, args ...string) commandReport {
+func (s sandbox) trailingJSON(t *testing.T, args ...string) report {
 	t.Helper()
-	out := s.cli(t, append(args, "--json")...)
-	var r commandReport
-	if err := json.Unmarshal([]byte(out.stdout), &r); err != nil || out.stderr != "" || r.Checked == nil ||
-		(out.code != 0 && out.code != 1) || (out.code == 1) != (r.Error != "") {
-		t.Fatalf("%v --json: invalid report or streams (exit %d, JSON error %v)", args, out.code, err)
-	}
-	return r
+	return s.jsonReport(t, append(args, "--json")...)
 }
 
 func TestCLICommands(t *testing.T) {

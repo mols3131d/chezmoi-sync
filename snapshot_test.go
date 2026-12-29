@@ -179,15 +179,8 @@ func TestSnapshotRetention(t *testing.T) {
 		t.Fatalf("expected fourth snapshot to replace oldest, had %v got %v", previous, ids)
 	}
 
-	var result struct {
-		Snapshots []struct {
-			Index int
-			ID    string
-		}
-	}
-	if err := json.Unmarshal([]byte(s.tool(t, s.bin, "status", "--json")), &result); err != nil {
-		t.Fatal(err)
-	}
+	result := s.json(t, "status")
+	result.expect(t, false, "")
 	if len(result.Snapshots) != 3 {
 		t.Fatal("missing retained snapshots in status")
 	}
