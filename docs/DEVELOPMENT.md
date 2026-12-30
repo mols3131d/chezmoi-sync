@@ -2,26 +2,24 @@
 
 ## Setup
 
-Use Go 1.27.5 or later, as specified in [go.mod](../go.mod). The full test suite also requires Git, chezmoi, and Betterleaks on your PATH.
+Install Git and mise. From the repository root, run:
 
-If you use mise, run `mise install` from the repository root to install the [development tools](../mise.toml). Install Git separately.
+```sh
+mise install
+mise run setup
+```
 
 ## Build and test
 
 Use the integration tests to exercise writes. Running `go run . sync --apply` directly can modify files in both your home directory and your chezmoi source checkout.
 
-| Command                                     | Purpose                                                                                         |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `go run . --help`                           | Check that the CLI starts and prints help.                                                      |
-| `go test -short ./...`                      | Run unit and local component tests without invoking external commands.                          |
-| `go test -count=1 ./tests/integration`      | Run the Go client against real tools in temporary directories.                                  |
-| `go test -timeout 30m -count=1 ./tests/e2e` | Build the CLI and run its end-to-end tests.                                                     |
-| `go test -timeout 30m -count=1 ./...`       | Run all four levels without cached results. The full suite fails if a required tool is missing. |
-| `go tool gofumpt -w .`                      | Format Go source files.                                                                         |
-| `go fix -diff ./...`                        | Preview suggested Go code changes.                                                              |
-| `go vet ./...`                              | Run static analysis.                                                                            |
-| `go tool govulncheck ./...`                 | Check for calls to functions with known vulnerabilities.                                        |
-| `go build -trimpath .`                      | Build the executable for the current platform.                                                  |
+| Command                                     | Purpose                                    |
+| ------------------------------------------- | ------------------------------------------ |
+| `go build -trimpath .`                      | Build the CLI for the current platform.    |
+| `go test -short ./...`                      | Run unit and local component tests.        |
+| `go test -count=1 ./tests/integration`      | Test the Go client with real tools.        |
+| `go test -timeout 30m -count=1 ./tests/e2e` | Test the built CLI.                        |
+| `go test -timeout 30m -count=1 ./...`       | Run the full suite without cached results. |
 
 ## Test levels
 
