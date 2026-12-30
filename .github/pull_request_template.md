@@ -1,11 +1,3 @@
-## Description
+<!-- What changed and why? Link related issues. -->
 
-<!-- In one or two sentences, say what changed and how it affects users or contributors. -->
-
-## Changes
-
-<!-- Highlight key changes with links to relevant lines. -->
-
-## Verification
-
-<!-- List checks and results with links to runs. -->
+<!-- How did you verify it? Include results or links to checks. -->
