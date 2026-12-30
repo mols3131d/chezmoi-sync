@@ -1,0 +1,2 @@
+check = "go run ./mise-tasks/check.go"
+test = "go run ./mise-tasks/test.go"
