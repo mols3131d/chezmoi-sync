@@ -6,15 +6,15 @@
 
 Choose a template to set the GitHub issue type.
 
-| Type | When to use it |
-| --- | --- |
-| [Bug](https://github.com/mols3131d/chezmoi-sync/issues/new?template=bug.md) | Report a command or tool that fails or behaves incorrectly. |
-| [Feature](https://github.com/mols3131d/chezmoi-sync/issues/new?template=feature.md) | Request a new capability for users. |
-| [Improvement](https://github.com/mols3131d/chezmoi-sync/issues/new?template=improvement.md) | Change or remove existing behavior, or improve performance, code, tests, or tools. |
-| [Investigation](https://github.com/mols3131d/chezmoi-sync/issues/new?template=investigation.md) | Answer a question or test an idea before deciding what to change. |
-| [Maintenance](https://github.com/mols3131d/chezmoi-sync/issues/new?template=maintenance.md) | Update dependencies, maintain compatibility, or prevent breakage. |
-| [Documentation](https://github.com/mols3131d/chezmoi-sync/issues/new?template=documentation.md) | Add, correct, or clarify guides, examples, or instructions. |
-| [Chore](https://github.com/mols3131d/chezmoi-sync/issues/new?template=chore.md) | Manage issues and labels, organize project records, or coordinate a release. |
+| Type                                                                                            | When to use it                                                                     |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [Bug](https://github.com/mols3131d/chezmoi-sync/issues/new?template=bug.md)                     | Report a command or tool that fails or behaves incorrectly.                        |
+| [Feature](https://github.com/mols3131d/chezmoi-sync/issues/new?template=feature.md)             | Request a new capability for users.                                                |
+| [Improvement](https://github.com/mols3131d/chezmoi-sync/issues/new?template=improvement.md)     | Change or remove existing behavior, or improve performance, code, tests, or tools. |
+| [Investigation](https://github.com/mols3131d/chezmoi-sync/issues/new?template=investigation.md) | Answer a question or test an idea before deciding what to change.                  |
+| [Maintenance](https://github.com/mols3131d/chezmoi-sync/issues/new?template=maintenance.md)     | Update dependencies, maintain compatibility, or prevent breakage.                  |
+| [Documentation](https://github.com/mols3131d/chezmoi-sync/issues/new?template=documentation.md) | Add, correct, or clarify guides, examples, or instructions.                        |
+| [Chore](https://github.com/mols3131d/chezmoi-sync/issues/new?template=chore.md)                 | Manage issues and labels, organize project records, or coordinate a release.       |
 
 If no template fits, open a blank issue. To report a bug from the command line, run `gh issue create --type Bug`.
 

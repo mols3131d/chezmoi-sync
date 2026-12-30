@@ -5,28 +5,29 @@ description: >-
   findings. Use for Betterleaks usage or troubleshooting. Skip for general
   pre-commit or pre-push review.
 ---
+
 # Betterleaks help
 
 ## Daily commands
 
 Run from the dotfiles repository root.
 
-| Command | Purpose |
-| --- | --- |
-| `mise run check:pii` | Scan tracked text in the working tree |
-| `mise run check:pii --staged` | Reproduce the pre-commit scan of added lines in the Git index |
-| `mise exec -- betterleaks config check .betterleaks.toml` | Check the shared rules and run their tests |
+| Command                                                   | Purpose                                                       |
+| --------------------------------------------------------- | ------------------------------------------------------------- |
+| `mise run check:pii`                                      | Scan tracked text in the working tree                         |
+| `mise run check:pii --staged`                             | Reproduce the pre-commit scan of added lines in the Git index |
+| `mise exec -- betterleaks config check .betterleaks.toml` | Check the shared rules and run their tests                    |
 
 If `.betterleaks.local.toml` exists, the scan tasks use it. Otherwise, the scan tasks use `.betterleaks.toml`. When diagnosing a local rule, pass the active configuration to `config check`. In other repositories, look for an existing scan task before running the CLI directly.
 
 ## Quick lookup
 
-| Command | Purpose |
-| --- | --- |
-| `betterleaks fs <path> --redact --validate=false --analyze=false` | Scan local files or directories |
-| `betterleaks git <repo> --redact --validate=false --analyze=false` | Scan local Git history |
-| `betterleaks config path` (if you passed `--config` to the scan, repeat that option and value) | Find the active configuration |
-| `betterleaks config show ids <config>` | Check whether a rule is loaded |
+| Command                                                                                        | Purpose                         |
+| ---------------------------------------------------------------------------------------------- | ------------------------------- |
+| `betterleaks fs <path> --redact --validate=false --analyze=false`                              | Scan local files or directories |
+| `betterleaks git <repo> --redact --validate=false --analyze=false`                             | Scan local Git history          |
+| `betterleaks config path` (if you passed `--config` to the scan, repeat that option and value) | Find the active configuration   |
+| `betterleaks config show ids <config>`                                                         | Check whether a rule is loaded  |
 
 For a standalone scan with custom rules, pass `--config <config>`. Betterleaks does not load `.betterleaks.toml` from the current directory by default. Use `betterleaks <command> --help` to check the flags for the installed version.
 
@@ -54,9 +55,9 @@ The command scans added lines, not full staged files. It skips binary patches. U
 
 Read only the reference section relevant to the task.
 
-| Reference | Read when |
-| --- | --- |
-| [Scan sources](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/scanning.md#pick-a-target) | Choose what to scan. |
-| [Caller-supplied patches](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/scanning.md#caller-supplied-patches) | Diagnose skipped input or scan a specific Git diff. |
-| [Configuration](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/config.md) | Trace configuration selection, inheritance, or filters. |
-| [Rule tests](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/config.md#check-a-config-and-its-rule-tests) | Reproduce a match or false positive with synthetic input. |
+| Reference                                                                                                                  | Read when                                                 |
+| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| [Scan sources](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/scanning.md#pick-a-target)                      | Choose what to scan.                                      |
+| [Caller-supplied patches](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/scanning.md#caller-supplied-patches) | Diagnose skipped input or scan a specific Git diff.       |
+| [Configuration](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/config.md)                                     | Trace configuration selection, inheritance, or filters.   |
+| [Rule tests](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/config.md#check-a-config-and-its-rule-tests)      | Reproduce a match or false positive with synthetic input. |

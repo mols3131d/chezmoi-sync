@@ -4,13 +4,15 @@
 
 Use Go 1.27.5 or later, as specified in [go.mod](../go.mod). The full test suite also requires Git, chezmoi, and Betterleaks on your PATH.
 
-If you use mise, run `mise install` from the repository root to install the [development tools](../mise.toml). Install Git separately.
+Install Git and mise. Run `mise install` to install the [development tools](../mise.toml), then run `mise run setup` to download Go modules and install Git hooks.
 
 Without mise, install the version of golangci-lint listed in [mise.toml](../mise.toml) to run the same lint checks as CI.
 
 ## Build and test
 
 Run these from the repository root:
+
+- `mise run check` checks formatting, runs `go vet`, and runs the short suite. The pre-push hook runs the same task.
 
 - `go run ./mise-tasks/test.go` runs the suite in short mode.
 - `go run ./mise-tasks/test/all.go` runs the full suite without cached test results, as in [CI](../.github/workflows/ci.yml). Missing tools fail the suite.
