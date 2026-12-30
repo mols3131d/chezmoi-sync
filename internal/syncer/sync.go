@@ -54,7 +54,7 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 		result.Checked = true
 		return nil
 	}
-	snap, err := c.beginSnapshot(cfg, result.Changes)
+	snap, err := c.beginSnapshot(cfg, snapshotWrites(result.Changes))
 	if err != nil {
 		return fmt.Errorf("pre-sync snapshot: %w", err)
 	}
@@ -70,7 +70,7 @@ func (c Client) sync(cfg config, write bool, result *Report) error {
 	var writeErr error
 	keep := false
 	for i, item := range result.Changes {
-		err := j.begin(cfg, item, paths[:i], paths[i+1:])
+		err := j.begin(cfg, item.journalWrite(), paths[:i], paths[i+1:])
 		if err == nil {
 			err = c.writeFile(cfg, item, result)
 		}
@@ -471,6 +471,25 @@ func (c Client) verify(item Change) error {
 		}
 	}
 	return nil
+}
+
+func snapshotWrites(changes []Change) []snapshotWrite {
+	writes := make([]snapshotWrite, len(changes))
+	for i, item := range changes {
+		writes[i] = snapshotWrite{
+			path: item.Path, sourcePath: item.file.SourceAbsolute,
+			action: item.Action, digest: item.expected().ContentsSHA256,
+		}
+	}
+	return writes
+}
+
+func (item Change) journalWrite() journalWrite {
+	return journalWrite{
+		path: item.Path, sourcePath: item.file.SourceAbsolute, action: item.Action,
+		previous: item.base, expected: item.expected(),
+		sourceMode: item.sourceMode, missingParents: item.missing,
+	}
 }
 
 func (item Change) expected() entry {

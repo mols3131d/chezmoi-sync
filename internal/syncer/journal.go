@@ -226,15 +226,23 @@ func (j *journal) load(selected map[string]bool, report *Report) error {
 	return nil
 }
 
+type journalWrite struct {
+	path, sourcePath, action string
+	previous                 *entry
+	expected                 entry
+	sourceMode               os.FileMode
+	missingParents           map[string]os.FileMode
+}
+
 // Keep an independent record for each write through final verification.
 // A later failure can make it impossible to save another record.
-func (j *journal) begin(cfg config, item Change, earlier, later []string) error {
+func (j *journal) begin(cfg config, write journalWrite, earlier, later []string) error {
 	if err := cfg.checkRoots(); err != nil {
 		return err
 	}
-	target := item.Path
-	if item.Action == capture {
-		rel, err := filepath.Rel(cfg.WorkingTree, item.file.SourceAbsolute)
+	target := write.path
+	if write.action == capture {
+		rel, err := filepath.Rel(cfg.WorkingTree, write.sourcePath)
 		if err != nil || !filepath.IsLocal(rel) {
 			return errors.New("source outside working tree")
 		}
@@ -242,18 +250,18 @@ func (j *journal) begin(cfg config, item Change, earlier, later []string) error 
 	}
 	stage := filepath.Join(filepath.Dir(target), ".chezmoi-sync-"+rand.Text())
 	r := &intent{
-		Version: 1, Home: cfg.DestDir, Checkout: cfg.WorkingTree, Source: item.file.SourceAbsolute,
-		Recovery: Recovery{Path: item.Path, Action: item.Action, Stage: filepath.ToSlash(stage), Earlier: earlier, Later: later},
-		Previous: item.base, Expected: item.expected(), SourceMode: item.sourceMode,
+		Version: 1, Home: cfg.DestDir, Checkout: cfg.WorkingTree, Source: write.sourcePath,
+		Recovery: Recovery{Path: write.path, Action: write.action, Stage: filepath.ToSlash(stage), Earlier: earlier, Later: later},
+		Previous: write.previous, Expected: write.expected, SourceMode: write.sourceMode,
 	}
-	if item.Action == capture {
+	if write.action == capture {
 		// Keep stricter source permissions and apply chezmoi's effective
 		// umask to the replacement. Recovery needs the installed mode.
 		r.SourceMode &^= cfg.Umask.Perm()
 	} else {
-		for p := filepath.Dir(item.Path); p != "."; p = filepath.Dir(p) {
+		for p := filepath.Dir(write.path); p != "."; p = filepath.Dir(p) {
 			path := filepath.Join(cfg.DestDir, p)
-			if _, needed := item.missing[path]; needed && cfg.created[path] == nil {
+			if _, needed := write.missingParents[path]; needed && cfg.created[path] == nil {
 				r.Parents = append(r.Parents, filepath.ToSlash(p))
 			}
 		}
