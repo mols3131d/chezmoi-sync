@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mols3131d/chezmoi-sync/internal/testenv"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -52,40 +54,12 @@ func TestPublishRefusesInheritedACL(t *testing.T) {
 	expect(t, path, "before")
 }
 
-// Probe the idle file before opening a competing writer. Checking the
-// result of installGuard itself would let a missing lease pass unnoticed.
-func supportsReadLease(t *testing.T, path string) bool {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	var fs unix.Statfs_t
-	if err := unix.Fstatfs(int(f.Fd()), &fs); err != nil {
-		t.Fatal(err)
-	}
-	if fs.Type == unix.V9FS_MAGIC {
-		return false // A guest lease cannot exclude host writers on WSL.
-	}
-	_, err = unix.FcntlInt(f.Fd(), unix.F_SETLEASE, unix.F_RDLCK)
-	switch err {
-	case nil:
-		return true
-	case unix.EOPNOTSUPP, unix.EINVAL, unix.ENOSYS, unix.EPERM:
-		return false
-	default:
-		t.Fatalf("probe read lease on idle file: %v", err)
-		return false
-	}
-}
-
 func TestInstallGuardReadLease(t *testing.T) {
 	dir := t.TempDir()
 	root := testRoot(t, dir)
 	path := filepath.Join(dir, "file")
 	put(t, path, "before")
-	supported := supportsReadLease(t, path)
+	supported := testenv.SupportsReadLease(t, path)
 	before := entry{Type: "file", ContentsSHA256: digest([]byte("before")), Mode: 0o600}
 	guard, err := installGuard(root, path, before, "stage")
 	if err != nil {
@@ -112,84 +86,11 @@ func TestInstallGuardReadLease(t *testing.T) {
 	expect(t, path, "before")
 }
 
-func openTestWriter(t *testing.T, path string) *os.File {
-	t.Helper()
-	if !supportsReadLease(t, path) {
-		t.Skip("writer exclusion requires a Linux read lease")
-	}
-	editor, err := os.OpenFile(path, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { editor.Close() })
-	return editor
-}
-
-func setTestAttr(t *testing.T, path string) {
-	t.Helper()
-	err := unix.Setxattr(path, "user.test", []byte("note"), 0)
-	if errors.Is(err, unix.ENOTSUP) {
-		t.Skip("filesystem does not support user attributes")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestSyncPreservesLinuxMetadata(t *testing.T) {
-	for _, action := range []string{deploy, capture} {
-		for _, metadata := range []string{"special mode", "xattr"} {
-			t.Run(action+"/"+metadata, func(t *testing.T) {
-				f := setup(t)
-				f.baseline(t, "example")
-				from, to := filepath.Join(f.src, "example"), filepath.Join(f.dest, "example")
-				if action == capture {
-					from, to = to, from
-				}
-				put(t, from, "proposal\n")
-				if metadata == "xattr" {
-					setTestAttr(t, to)
-				} else {
-					info, err := os.Stat(to)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := os.Chmod(to, info.Mode()|os.ModeSticky); err != nil {
-						t.Fatal(err)
-					}
-				}
-				before, err := os.Stat(to)
-				if err != nil {
-					t.Fatal(err)
-				}
-				r, err := f.Run(Request{Command: "sync", Apply: true})
-				if err == nil || r.Checked || len(r.Changes) != 1 || r.Changes[0].Action != review {
-					t.Errorf("expected review before replacement, got %+v, %v", r, err)
-				}
-				after, err := os.Stat(to)
-				if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() {
-					t.Fatal("replaced file or changed permissions")
-				}
-				if metadata == "xattr" {
-					buf := make([]byte, 4)
-					if _, err := unix.Getxattr(to, "user.test", buf); err != nil || string(buf) != "note" {
-						t.Fatal("lost user attribute")
-					}
-				} else if after.Mode()&os.ModeSticky == 0 {
-					t.Fatal("lost sticky bit")
-				}
-				expect(t, to, "original\n")
-				expect(t, from, "proposal\n")
-			})
-		}
-	}
-}
-
 func TestPublishRefusesOpenWriter(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "file")
 	put(t, path, "before")
-	editor := openTestWriter(t, path)
+	editor := testenv.OpenWriter(t, path)
 	// Even a temporary rename would make the editor's file disappear.
 	watch, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
 	if err != nil {
@@ -252,7 +153,7 @@ func TestWriterGuardAfterRead(t *testing.T) {
 			dir := t.TempDir()
 			root := testRoot(t, dir)
 			put(t, filepath.Join(dir, "file"), "before")
-			if !supportsReadLease(t, filepath.Join(dir, "file")) {
+			if !testenv.SupportsReadLease(t, filepath.Join(dir, "file")) {
 				t.Skip("guard revalidation requires a Linux read lease")
 			}
 
@@ -296,7 +197,7 @@ func TestWriterGuardAfterRead(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "xattr":
-				setTestAttr(t, filepath.Join(dir, "file"))
+				testenv.SetAttr(t, filepath.Join(dir, "file"))
 			case "group":
 				var before unix.Stat_t
 				if err := unix.Fstat(int(observer.Fd()), &before); err != nil {

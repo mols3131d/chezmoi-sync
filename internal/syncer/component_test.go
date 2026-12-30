@@ -11,6 +11,41 @@ import (
 	"testing"
 )
 
+func TestPlanInvalidated(t *testing.T) {
+	env := setup(t)
+	env.baseline(t, "example")
+	put(t, filepath.Join(env.dest, "example"), "home edit")
+	cfg, err := env.config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.openRoots(); err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.closeRoots()
+	plan, err := env.plan(cfg, nil, true)
+	if err != nil || len(plan) != 1 || plan[0].Action != capture {
+		t.Fatalf("unexpected plan: %v %v", plan, err)
+	}
+	for _, side := range []string{"source", "home"} {
+		t.Run(side, func(t *testing.T) {
+			src, home := "original\n", "home edit"
+			if side == "source" {
+				src = "later source edit"
+			} else {
+				home = "later home edit"
+			}
+			put(t, filepath.Join(env.src, "example"), src)
+			put(t, filepath.Join(env.dest, "example"), home)
+			if err := env.writeFile(cfg, plan[0], &Report{}); err == nil || !strings.Contains(err.Error(), "changed since planning") {
+				t.Fatalf("expected stale plan rejection, got %v", err)
+			}
+			expect(t, filepath.Join(env.src, "example"), src)
+			expect(t, filepath.Join(env.dest, "example"), home)
+		})
+	}
+}
+
 func TestRequestValidation(t *testing.T) {
 	path := []string{"example"}
 	for _, tc := range []struct {

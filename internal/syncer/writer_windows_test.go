@@ -6,32 +6,16 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/mols3131d/chezmoi-sync/internal/testenv"
+
 	"golang.org/x/sys/windows"
 )
-
-func openTestWriter(t *testing.T, path string) *os.File {
-	t.Helper()
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// This writer permits a rename and would keep writing to the displaced file.
-	h, err := windows.CreateFile(name, windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	editor := os.NewFile(uintptr(h), path)
-	t.Cleanup(func() { editor.Close() })
-	return editor
-}
 
 func TestPublishRefusesDeleteSharingWriter(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "file")
 	put(t, path, "before")
-	editor := openTestWriter(t, path)
+	editor := testenv.OpenWriter(t, path)
 	info, err := editor.Stat()
 	if err != nil {
 		t.Fatal(err)
@@ -81,22 +65,4 @@ func TestWriterGuardRejectsSymlink(t *testing.T) {
 		guard.Close()
 		t.Fatal("guard followed symlink")
 	}
-}
-
-// A successful apply must replace the checked name while the guard stays
-// open. Writing in place would also overwrite the unmanaged hard link.
-func TestGuardedReplacementPreservesOtherNames(t *testing.T) {
-	f := setup(t)
-	f.baseline(t, "example")
-	target := filepath.Join(f.dest, "example")
-	alias := filepath.Join(f.dest, "unmanaged")
-	if err := os.Link(target, alias); err != nil {
-		t.Skipf("hard links unavailable: %v", err)
-	}
-	put(t, filepath.Join(f.src, "example"), "replacement\n")
-	if _, err := f.Run(Request{Command: "sync", Apply: true}); err != nil {
-		t.Fatal(err)
-	}
-	expect(t, target, "replacement\n")
-	expect(t, alias, "original\n")
 }

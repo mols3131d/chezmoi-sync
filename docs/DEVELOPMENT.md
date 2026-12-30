@@ -10,45 +10,48 @@ If you use mise, run `mise install` from the repository root to install the [dev
 
 Use the integration tests to exercise writes. Running `go run . sync --apply` directly can modify files in both your home directory and your chezmoi source checkout.
 
-| Command | Purpose |
-| --- | --- |
-| `go run . --help` | Check that the CLI starts and prints help. |
-| `go test -short ./...` | Run unit and local component tests without invoking external commands. |
-| `go test -timeout 30m -count=1 ./...` | Run all four levels without cached results. The full suite fails if a required tool is missing. |
-| `go tool gofumpt -w .` | Format Go source files. |
-| `go fix -diff ./...` | Preview suggested Go code changes. |
-| `go vet ./...` | Run static analysis. |
-| `go tool govulncheck ./...` | Check for calls to functions with known vulnerabilities. |
-| `go build -trimpath .` | Build the executable for the current platform. |
+| Command                                     | Purpose                                                                                         |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `go run . --help`                           | Check that the CLI starts and prints help.                                                      |
+| `go test -short ./...`                      | Run unit and local component tests without invoking external commands.                          |
+| `go test -count=1 ./tests/integration`      | Run the Go client against real tools in temporary directories.                                  |
+| `go test -timeout 30m -count=1 ./tests/e2e` | Build the CLI and run its end-to-end tests.                                                     |
+| `go test -timeout 30m -count=1 ./...`       | Run all four levels without cached results. The full suite fails if a required tool is missing. |
+| `go tool gofumpt -w .`                      | Format Go source files.                                                                         |
+| `go fix -diff ./...`                        | Preview suggested Go code changes.                                                              |
+| `go vet ./...`                              | Run static analysis.                                                                            |
+| `go tool govulncheck ./...`                 | Check for calls to functions with known vulnerabilities.                                        |
+| `go build -trimpath .`                      | Build the executable for the current platform.                                                  |
 
 ## Test levels
 
 Use the lowest level that can observe the failure. Keep a separate end-to-end check for behavior that depends on command defaults, process exit codes, or the order of external writes.
 
-| Level | Scope | Examples |
-| --- | --- | --- |
-| Unit | One rule or formatter with explicit inputs | [Sync direction](../internal/syncer/plan_test.go), [request validation](../internal/syncer/component_test.go), [report formatting](../internal/cli/cli_test.go) |
-| Component | Collaborating functions with local files or in-memory streams | [Unsafe destinations, missing parents and symlinks](../internal/syncer/component_test.go), CLI argument rejection without installed tools |
-| Integration | Go client with real external tools and an explicit temporary configuration | [Bidirectional sync, scan failures, stale plans, Git conflicts](../internal/syncer/integration_test.go) |
-| End-to-end | Built executable with an isolated home and default config discovery | [Preview, selection, verified paths, partial failure, pull and selective apply](../e2e_test.go) |
+| Level       | Scope                                                                                | Examples                                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit        | One rule or formatter with explicit inputs                                           | [Sync direction](../internal/syncer/plan_test.go), [request validation](../internal/syncer/component_test.go), [report formatting](../internal/cli/cli_test.go) |
+| Component   | Collaborating functions, including checks that need private package state            | [Stale plans, unsafe destinations, missing parents and symlinks](../internal/syncer/component_test.go), CLI argument rejection                                  |
+| Integration | `syncer.Client.Run` with real external tools and an explicit temporary configuration | [Bidirectional sync, scan failures and Git conflicts](../tests/integration/sync_test.go), [selection](../tests/integration/selection_test.go)                   |
+| End-to-end  | Built executable with an isolated home and default config discovery                  | [Preview, selection, verified paths, partial failure, pull and selective apply](../tests/e2e/e2e_test.go)                                                       |
 
-The [CLI sandbox](../sandbox_test.go) uses synthetic homes and local Git branches. The [probe](../probe_test.go) can record calls, fail verification or save a file during the real `re-add --dry-run` preflight. Coverage profiles exclude the separately built CLI. External download tests use a loopback server. Unix permissions and shell tests are platform-specific. Symlink checks require permission to create links. On systems without replacement support, tests check that existing files stay intact and new files can be created. Scenarios that require a successful replacement run on Linux and Windows.
+The [CLI sandbox](../tests/e2e/sandbox_test.go) uses synthetic homes and local Git branches. The [probe](../tests/e2e/probe_test.go) can record calls, fail verification or save a file during the real `re-add --dry-run` preflight. Coverage profiles exclude the separately built CLI. External download tests use a loopback server. Unix permissions and shell tests are platform-specific. Symlink checks require permission to create links. On systems without replacement support, tests check that existing files stay intact and new files can be created. Scenarios that require a successful replacement run on Linux and Windows.
 
 ### Regression tests
 
 The default suite includes the following regression groups. Use these commands to isolate failures.
 
-| Command | What it exercises |
-| --- | --- |
-| `go test -timeout 30m -count=1 -run '^Test(Snapshot\|Restore\|Rewind\|RecoverPreserves)' ./...` | [Inventory and retention](../snapshot_test.go), [full restore](../restore_test.go), [interruption](../recovery_test.go) |
-| `go test -count=1 -run '^TestDelegated' ./internal/syncer` | [Conflict baselines and guarded rollback](../internal/syncer/delegated_test.go) |
-| `go test -count=1 -run '^TestE2E$' .` | [Everyday commands](../e2e_test.go), selection, scanner errors, updates and partial failures |
-| `go test -count=1 -run '^TestSyncContracts$' .` | [Sync safeguards](../contracts_test.go) including permission changes, external commands and concurrent saves |
-| `go test -count=1 -run '^TestSyncPolicies$' .` | [Both scan paths and final verification](../policy_test.go) when later writes change template output |
-| `go test -count=1 -run '^Test(Recovery\|InterruptedWriter)$' .` | [Lost state writes, retries and a child that outlives the CLI](../recovery_test.go) |
-| `go test -count=1 -run '^Test(InterruptedReplacement\|SyncRefusesOpenWriter)$' ./internal/syncer` | [Retained originals](../internal/syncer/journal_test.go) and [open writers](../internal/syncer/writer_test.go) in both directions |
+| Command                                                                                         | What it exercises                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `go test -timeout 30m -count=1 -run '^Test(Snapshot\|Restore\|Rewind\|RecoverPreserves)' ./...` | [Inventory and retention](../tests/e2e/snapshot_test.go), [full restore](../tests/e2e/restore_test.go), [interruption](../tests/e2e/recovery_test.go) |
+| `go test -count=1 -run '^TestDelegated' ./internal/syncer`                                      | [Conflict baselines and guarded rollback](../internal/syncer/delegated_test.go)                                                                       |
+| `go test -count=1 -run '^TestE2E$' ./tests/e2e`                                                 | [Everyday commands](../tests/e2e/e2e_test.go), selection, scanner errors, updates and partial failures                                                |
+| `go test -count=1 -run '^TestSyncContracts$' ./tests/e2e`                                       | [Sync safeguards](../tests/e2e/contracts_test.go) including permission changes, external commands and concurrent saves                                |
+| `go test -count=1 -run '^TestSyncPolicies$' ./tests/e2e`                                        | [Both scan paths and final verification](../tests/e2e/policy_test.go) when later writes change template output                                        |
+| `go test -count=1 -run '^Test(Recovery\|InterruptedWriter)$' ./tests/e2e`                       | [Lost state writes, retries and a child that outlives the CLI](../tests/e2e/recovery_test.go)                                                         |
+| `go test -count=1 -run '^TestInterruptedReplacement$' ./internal/syncer`                        | [Retained originals](../internal/syncer/journal_test.go) in both directions                                                                           |
+| `go test -count=1 -run '^TestSyncRefusesOpenWriter$' ./tests/integration`                       | [Open writers](../tests/integration/writer_test.go) in both directions                                                                                |
 
-For example, `go test -count=1 -run '^TestSyncContracts$/^C5' .` checks unchanged selections. When fixing a defect, reproduce it first and keep the regression case in the default suite.
+For example, `go test -count=1 -run '^TestSyncContracts$/^C5' ./tests/e2e` checks unchanged selections. When fixing a defect, reproduce it first and keep the regression case in the default suite.
 
 ### Write boundary
 
@@ -106,4 +109,4 @@ Use `go tool` to run the tools listed in `go.mod`. Format Go templates with `go 
 - [internal/cli](../internal/cli) handles argument parsing and output.
 - [internal/syncer](../internal/syncer) determines which files changed and runs external commands.
 
-Keep tests in the same package as the code they cover.
+Keep unit tests and private component checks next to the code they cover. Put Go client integration tests in [tests/integration](../tests/integration) and executable tests in [tests/e2e](../tests/e2e). The [shared test environment](../internal/testenv) isolates component and integration tests that require external tools. These tests skip in short mode.
