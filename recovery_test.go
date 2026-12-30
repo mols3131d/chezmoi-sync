@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Kill only our disposable CLI, leaving its paused state writer alive.
@@ -45,14 +46,22 @@ func TestInterruptedWriter(t *testing.T) {
 	checkFile(t, s.home, "a", "new\n")
 	s.mustStatus(t).plan(t, "review a", "apply b")
 	s.json(t, "sync", "--apply", "b").expect(t, false, "cannot lock sync state")
-	s.json(t, "recover", "--apply", "a").expect(t, false, "cannot lock sync state")
+	locked := s.json(t, "recover", "--apply", "a")
+	locked.expect(t, false, "cannot lock sync state")
 	checkFile(t, s.home, "b", "before\n")
 	save(t, s.root, "calls.release", "")
 	if !waitForFile(filepath.Join(s.root, "calls.complete")) {
 		t.Fatal("recording child did not finish")
 	}
 	s.json(t, "recover", "a").expect(t, true, "")
+	// The probe writes calls.complete before exiting and releasing its inherited lock.
+	deadline := time.Now().Add(5 * time.Second)
 	r := s.json(t, "recover", "--apply", "a")
+	for r.Error == locked.Error && time.Now().Before(deadline) {
+		r.expect(t, false, locked.Error)
+		time.Sleep(50 * time.Millisecond)
+		r = s.json(t, "recover", "--apply", "a")
+	}
 	r.expect(t, true, "")
 	s.mustStatus(t).plan(t, "apply b")
 }
