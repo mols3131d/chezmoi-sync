@@ -1,4 +1,4 @@
-package main
+package e2e
 
 import (
 	"bytes"
@@ -58,6 +58,7 @@ func buildCLI(t *testing.T) string {
 		}
 		bin := filepath.Join(sharedCLI.dir, executable("chezmoi-sync"))
 		cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, ".")
+		cmd.Dir = "../.."
 		cancelTree(cmd)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			sharedCLI.err = fmt.Errorf("%w\n%s", err, out)

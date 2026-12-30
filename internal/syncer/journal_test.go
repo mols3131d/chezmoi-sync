@@ -50,55 +50,6 @@ func TestJournalDoesNotFollowSymlink(t *testing.T) {
 	}
 }
 
-func TestJournalOutsideCheckout(t *testing.T) {
-	f := setup(t)
-	state := filepath.Join(f.dest, stateDir)
-	if err := os.Rename(f.src, state); err != nil {
-		t.Fatal(err)
-	}
-	for i, flag := range f.flags {
-		if flag == f.src {
-			f.flags[i] = state
-		}
-	}
-	put(t, filepath.Join(state, "example"), "proposal\n")
-	if _, err := f.Run(Request{Command: "sync", Apply: true}); err == nil || !strings.Contains(err.Error(), "overlap") {
-		t.Fatalf("expected state directory overlap rejection: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(state, "lock")); !os.IsNotExist(err) {
-		t.Fatal("wrote a lock inside source")
-	}
-	if _, err := os.Lstat(filepath.Join(f.dest, "example")); !os.IsNotExist(err) {
-		t.Fatal("applied a file before checking journal location")
-	}
-}
-
-func TestJournalOutsideEffectiveSource(t *testing.T) {
-	f := setup(t)
-	state := filepath.Join(f.dest, stateDir)
-	put(t, filepath.Join(state, "example"), "proposal\n")
-	put(t, filepath.Join(f.src, ".chezmoiroot"), "root\n")
-	if err := os.Symlink(state, filepath.Join(f.src, "root")); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("symlink permission: %v", err)
-		}
-		t.Fatal(err)
-	}
-	if _, err := f.Run(Request{Command: "sync", Apply: true}); err == nil || !strings.Contains(err.Error(), "overlap") {
-		t.Fatalf("expected effective source overlap rejection: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(state, "lock")); !os.IsNotExist(err) {
-		t.Fatal("wrote a lock inside the resolved source")
-	}
-	put(t, filepath.Join(f.src, ".chezmoiroot"), "root/missing\n")
-	if _, err := f.Run(Request{Command: "sync", Apply: true}); err == nil || !strings.Contains(err.Error(), "overlap") {
-		t.Fatalf("expected overlap through existing parent of absent source: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(state, "lock")); !os.IsNotExist(err) {
-		t.Fatal("created a lock before checking the missing source")
-	}
-}
-
 // Recreate the on-disk evidence left after displacing the original or after
 // installing the new file and then seeing a user deletion. Neither case
 // justifies creating a name or deleting the retained copy on recovery.

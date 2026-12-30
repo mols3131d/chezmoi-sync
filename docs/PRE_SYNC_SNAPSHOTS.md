@@ -8,13 +8,13 @@
 
 Compare the home file and rendered source with the last verified home version in chezmoi's `entryState`. Keep the current checks for new files, missing or unreliable baselines, conflicting edits, permissions and active configuration.
 
-| Change | Action |
-| --- | --- |
-| Ordinary source edit or new file with a clear destination | Deploy the scanned bytes to the planned home path. |
-| Ordinary home edit | Capture the scanned bytes at the original source path with the original permissions restricted by the effective umask. |
-| Template output changed, home still matches its baseline | Deploy the checked rendering. Keep the template intact. |
-| Home edit of a rendered template | Report `review`. Preserve both files and the baseline. |
-| Ambiguous change or a write that cannot be confined to the plan | Report the path and reason before writing. |
+| Change                                                          | Action                                                                                                                 |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Ordinary source edit or new file with a clear destination       | Deploy the scanned bytes to the planned home path.                                                                     |
+| Ordinary home edit                                              | Capture the scanned bytes at the original source path with the original permissions restricted by the effective umask. |
+| Template output changed, home still matches its baseline        | Deploy the checked rendering. Keep the template intact.                                                                |
+| Home edit of a rendered template                                | Report `review`. Preserve both files and the baseline.                                                                 |
+| Ambiguous change or a write that cannot be confined to the plan | Report the path and reason before writing.                                                                             |
 
 Home edits of rendered templates require review. [chezmoi v2.75.0 skips templates during re-add](https://github.com/twpayne/chezmoi/blob/v2.75.0/internal/cmd/readdcmd.go#L93-L107), even when it exits successfully. The original template and its baseline stay intact.
 
@@ -108,13 +108,13 @@ Keep the `in_progress` snapshot or active bundle intact after interruption. An e
 
 ## How to verify the implementation
 
-The existing CLI must keep passing [the selection and template tests](../contracts_test.go) and [the Linux source name and permission tests](../sandbox_unix_test.go). The [snapshot](../snapshot_test.go) and [restore](../restore_test.go) tests use isolated homes.
+The existing CLI must keep passing [the selection and template tests](../tests/e2e/contracts_test.go) and [the Linux source name and permission tests](../tests/e2e/sandbox_unix_test.go). The [snapshot](../tests/e2e/snapshot_test.go) and [restore](../tests/e2e/restore_test.go) tests use isolated homes.
 
 For restore, test both rows with otherwise identical inputs. Restoring only the files leaves a baseline of B and reverses the next sync.
 
 | Pre-sync and restored home | Raw source | Restored baseline | Next action |
-| --- | --- | --- | --- |
-| A | B | A | `apply` |
-| B | A | A | `re-add` |
+| -------------------------- | ---------- | ----------------- | ----------- |
+| A                          | B          | A                 | `apply`     |
+| B                          | A          | A                 | `re-add`    |
 
 Also exercise the [remaining acceptance criteria](https://github.com/mols3131d/chezmoi-sync/issues/2#acceptance-criteria) on Linux, Windows and a filesystem without read leases. Include an unselected edit, a fourth successful sync, a failed capture, rotation between preview and confirmation, and termination during each kind of write.
