@@ -14,7 +14,7 @@ Run these from the repository root:
 
 - `mise run check` checks formatting, runs `go vet`, and runs the short suite. The pre-push hook runs the same task.
 
-- `go run ./mise-tasks/test.go` runs the suite in short mode.
+- `mise run test` (or `go run ./mise-tasks/test.go`) runs the suite in short mode.
 - `go run ./mise-tasks/test/all.go` runs the full suite without cached test results, as in [CI](../.github/workflows/ci.yml). Missing tools fail the suite.
 - `go tool gofumpt -w .` formats Go source.
 - `golangci-lint run ./...` runs the [enabled linters](../.golangci.yml) on Go packages and tests.
