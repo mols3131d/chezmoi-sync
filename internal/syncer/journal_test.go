@@ -80,7 +80,7 @@ func TestInterruptedReplacement(t *testing.T) {
 			if err != nil || len(plan) != 1 || plan[0].Action != direction {
 				t.Fatalf("plan=%v err=%v", plan, err)
 			}
-			if err := j.begin(cfg, plan[0], []string{"earlier"}, []string{"later"}); err != nil {
+			if err := j.begin(cfg, plan[0].journalWrite(), []string{"earlier"}, []string{"later"}); err != nil {
 				t.Fatal(err)
 			}
 			stage := filepath.Join(to, j.current.Stage)
