@@ -1,24 +1,23 @@
 # Implementation Rules
 
-## Design Principles
+## Before changing code
 
-- **Prioritize operability:** Design for easy deployment, configuration, monitoring, debugging, and recovery.
-- **Prefer structural solutions:** Use appropriate data structures, algorithms, and abstractions over ad hoc workarounds.
+Paths are relative to the repository root.
 
-## Implementation Priorities
+- Change feature scope: read `docs/INTENT.md`.
+- Change component boundaries or dependencies: read `docs/ARCHITECTURE.md`.
+- Change writes or recovery: inspect the relevant snapshot, restore, or recovery tests in `tests/e2e`.
 
-1. **Enforce invariants:** Prefer compile-time guarantees, runtime validation, and explicit error handling.
-2. **Test contracts:** Verify behavior, invariants, and required execution order, not implementation details.
-3. **Use idiomatic names:** Prefer clear, concise Go names appropriate to their scope.
+## Implementation
 
-## General Rules
+- Fix the cause in the component that owns it rather than adding caller workarounds.
+- Keep deployment and configuration simple. Make failures easy to detect, diagnose, and recover from.
+- Enforce invariants with types when possible. Otherwise validate them at the owning API boundary.
+- Handle errors explicitly. Report what failed and how to recover when known.
+- Use idiomatic Go names that fit their scope.
+- Reserve comments for rationale the code cannot express.
 
-- **Prefer code over comments**: Encode constraints in types, APIs, and tests. Reserve comments for rationale that code cannot express.
-- **Run tests:** Run `mise run test` after code changes.
+## Verification
 
-## References
-
-- Feature scope: [Intent](../docs/INTENT.md)
-- Dependency changes: [Architecture](../docs/ARCHITECTURE.md)
-- Write or recovery changes: [Snapshots](../docs/PRE_SYNC_SNAPSHOTS.md)
-- Tests: [Development](../docs/DEVELOPMENT.md#build-and-test)
+- Test behavior, invariants, and required order, not implementation details.
+- After code changes, run the short suite. For test commands and suite selection, see `CONTRIBUTING.md`.

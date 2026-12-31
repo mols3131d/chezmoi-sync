@@ -27,10 +27,9 @@ jobs:
           betterleaks --version
           go mod tidy -diff
           go mod verify
-          go tool gofumpt -w .
-          git diff --exit-code
-          go vet ./...
-      - run: golangci-lint run ./...
+      - run: go run ./scripts/format.go
+      - run: git diff --exit-code
+      - run: go run ./scripts/lint.go
       - run: go tool govulncheck ./...
-      - run: go run ./mise-tasks/test/all.go
-      - run: go build -trimpath .
+      - run: go run ./scripts/test-all.go
+      - run: mise run build

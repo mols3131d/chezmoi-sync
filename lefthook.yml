@@ -2,16 +2,12 @@ glob_matcher: doublestar
 
 pre-commit:
   jobs:
-    - name: format-go
-      glob: "**/*.go"
-      run: mise exec -- go tool gofumpt -w -- {staged_files}
-      stage_fixed: true
-    - name: format-biome
-      glob: "**/*.{md,yml,yaml,js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc,css,graphql,gql,html}"
-      run: mise exec -- biome format --write --no-errors-on-unmatched {staged_files}
+    - name: format
+      glob: "**/*.{go,md,yml,yaml,js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc,css,graphql,gql,html}"
+      run: go run ./scripts/format.go {staged_files}
       stage_fixed: true
 
 pre-push:
   jobs:
     - name: check
-      run: mise run check
+      run: go run ./scripts/check.go

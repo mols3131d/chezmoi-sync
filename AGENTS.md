@@ -1,12 +1,11 @@
-# Agent Instructions
+# Agent Rules
 
-## Core Principles
+- Keep responses concise.
+- Prefer the smallest readable change that meets the request.
 
-- Keep outputs concise; apply minimal implementation and avoid over-engineering.
-- Build for intuitiveness, readability, and fast navigation.
+## Task guides
 
-## Entrypoints
-
-- Usage: [README](README.md) and [help skill](skills/chezmoi-sync-help/SKILL.md)
-- Development: [DEVELOPMENT.md](docs/DEVELOPMENT.md)
-- Issues and PRs: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Edit documentation: `docs/AGENTS.md`
+- Change implementation: `internal/AGENTS.md`
+- Set up development, run tests, or contribute: `CONTRIBUTING.md`
+- Choose CLI commands or options: `skills/chezmoi-sync-help/SKILL.md`
