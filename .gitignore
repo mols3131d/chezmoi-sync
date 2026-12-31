@@ -1,5 +1,6 @@
 /chezmoi-sync
 /chezmoi-sync.exe
+/bin/
 /dist/
 *.test
 *.test.exe

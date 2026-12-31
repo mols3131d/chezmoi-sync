@@ -4,7 +4,7 @@ pre-commit:
   jobs:
     - name: format
       glob: "**/*.{go,md,yml,yaml,js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc,css,graphql,gql,html}"
-      run: go run ./scripts/format.go {staged_files}
+      run: go run ./scripts/format.go -- {staged_files}
       stage_fixed: true
 
 pre-push:

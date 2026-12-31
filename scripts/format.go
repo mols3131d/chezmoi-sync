@@ -10,13 +10,18 @@ import (
 )
 
 func main() {
+	paths := os.Args[1:]
+	if len(paths) > 0 && paths[0] == "--" {
+		paths = paths[1:]
+	}
+
 	var goPaths, biomePaths []string
 	biomeArgs := []string{"format", "--write"}
-	if len(os.Args) == 1 {
+	if len(paths) == 0 {
 		goPaths, biomePaths = []string{"."}, []string{"."}
 	} else {
 		biomeArgs = append(biomeArgs, "--no-errors-on-unmatched")
-		for _, path := range os.Args[1:] {
+		for _, path := range paths {
 			if filepath.Ext(path) == ".go" {
 				goPaths = append(goPaths, path)
 			} else {
