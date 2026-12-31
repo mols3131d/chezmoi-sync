@@ -8,6 +8,22 @@ Never share private dotfiles.
 
 Apply `no-human-intervention` only to issues and PRs created without human direction or review. Remove it once a human explicitly approves the issue or PR.
 
+## Pull requests
+
+Open a PR against `main` using the [PR template](.github/pull_request_template.md). Avoid force pushes to shared branches.
+
+### Draft PRs
+
+Prefer opening a draft PR before implementation to claim the work.
+
+### Update the PR body
+
+Update the PR body after pushing changes that affect scope, progress, or verification.
+
+### Mark ready for review
+
+When implementation is complete, check that the PR body reflects the current diff and includes verification results. Then mark the draft PR ready for review.
+
 ## Development setup
 
 Install Git and mise. From the repository root, run:
@@ -36,7 +52,3 @@ Test regressions at the lowest level that reproduces the failure:
 - CLI behavior and write order: `tests/e2e`.
 
 Use isolated fixtures for write tests. Running `sync --apply` against your own setup can change both your home files and your chezmoi checkout.
-
-## Pull requests
-
-Open a PR against `main` using the [PR template](.github/pull_request_template.md). Avoid direct pushes to `main` and force pushes to shared branches.

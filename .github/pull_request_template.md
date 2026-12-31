@@ -8,7 +8,7 @@
 
 ## Scope
 
-{# Open as a draft before implementation to claim the work. Use Development to link issues. #}
+{# Use Development to link issues. #}
 
 - Planned change: {{ planned_change }}
 
