@@ -44,20 +44,45 @@ args = ["config", "--file", %q, "fixture.hook", "ran"]
 }
 
 func TestSyncStopsWhenNativeWriteFails(t *testing.T) {
-	s := newSandbox(t, buildCLI(t))
-	s.baseline(t, "a", "b", "c")
-	for _, name := range []string{"a", "b", "c"} {
-		save(t, s.src, name, "incoming\n")
+	bin := buildCLI(t)
+	const changed = "changed by failed command\n"
+	for _, tc := range []struct {
+		name                 string
+		action               applyProbe
+		wantHomeA, wantHomeB string
+		applied, unverified  []string
+	}{
+		{
+			name: "fail-write", action: applyProbe{Target: "b", FailBefore: true},
+			wantHomeA: "incoming\n", wantHomeB: "before\n", applied: []string{"a"},
+		},
+		{
+			name: "fail-after-change", action: applyProbe{Target: "b", EditPath: "a", EditContent: changed, FailAfter: true},
+			wantHomeA: changed, wantHomeB: "incoming\n", unverified: []string{"a"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t, bin)
+			s.baseline(t, "a", "b", "c")
+			for _, name := range []string{"a", "b", "c"} {
+				save(t, s.src, name, "incoming\n")
+			}
+			action := tc.action
+			if action.EditPath != "" {
+				action.EditPath = filepath.Join(s.home, action.EditPath)
+			}
+			probe := s.withChezmoiProbe(t, action)
+			result := probe.json(t, "sync", "--apply")
+			result.expect(t, true, "chezmoi apply", tc.applied...)
+			if !slices.Equal(result.Unverified, tc.unverified) || !slices.Equal(result.Failed, []string{"b"}) || !slices.Equal(result.Skipped, []string{"c"}) {
+				t.Fatalf("unexpected partial result: %+v", result)
+			}
+			checkFile(t, s.home, "a", tc.wantHomeA)
+			checkFile(t, s.home, "b", tc.wantHomeB)
+			checkFile(t, s.home, "c", "before\n")
+			wantMissing(t, s.home, ".chezmoi-sync")
+		})
 	}
-	result := s.probe(t, "fail-write").json(t, "sync", "--apply")
-	result.expect(t, true, "chezmoi apply", "a")
-	if !slices.Equal(result.Failed, []string{"b"}) || !slices.Equal(result.Skipped, []string{"c"}) {
-		t.Fatalf("unexpected partial result: %+v", result)
-	}
-	checkFile(t, s.home, "a", "incoming\n")
-	checkFile(t, s.home, "b", "before\n")
-	checkFile(t, s.home, "c", "before\n")
-	wantMissing(t, s.home, ".chezmoi-sync")
 }
 
 func TestSyncRechecksCaptureAfterAnEarlierWrite(t *testing.T) {
@@ -65,8 +90,9 @@ func TestSyncRechecksCaptureAfterAnEarlierWrite(t *testing.T) {
 	s.baseline(t, "a", "b")
 	save(t, s.src, "a", "source edit\n")
 	save(t, s.home, "b", "home edit\n")
-	probe := s.probe(t, "change-next-source")
-	probe.env = append(probe.env, "TEST_SYNC_EDIT_TARGET="+filepath.Join(s.src, "b"))
+	probe := s.withChezmoiProbe(t, applyProbe{
+		Target: "a", EditPath: filepath.Join(s.src, "b"), EditContent: "concurrent source edit\n",
+	})
 	result := probe.json(t, "sync", "--apply")
 	result.expect(t, true, "changed since planning", "a")
 	if !slices.Equal(result.Failed, []string{"b"}) {
@@ -85,8 +111,9 @@ func TestSyncReportsAnEarlierWriteChangedByALaterCommand(t *testing.T) {
 	}
 	save(t, s.home, "b", "local conflict\n")
 
-	probe := s.probe(t, "change-earlier-home")
-	probe.env = append(probe.env, "TEST_SYNC_EDIT_TARGET="+filepath.Join(s.home, "a"))
+	probe := s.withChezmoiProbe(t, applyProbe{
+		Target: "c", EditPath: filepath.Join(s.home, "a"), EditContent: "changed by later command\n",
+	})
 	result := probe.json(t, "sync", "--apply")
 	result.expect(t, true, "home file does not match the plan", "c")
 	if !slices.Equal(result.Unverified, []string{"a"}) || !slices.Equal(result.Skipped, []string{"b"}) || len(result.Failed) != 0 {
@@ -110,11 +137,11 @@ func TestSyncRejectsAnExternalAddedBetweenWrites(t *testing.T) {
 	}))
 	defer server.Close()
 
-	probe := s.probe(t, "add-external")
-	probe.env = append(probe.env,
-		"TEST_SYNC_EDIT_TARGET="+filepath.Join(s.src, ".chezmoiexternal.toml"),
-		fmt.Sprintf("TEST_SYNC_EXTERNAL=[extra]\ntype='archive'\nurl='%s/archive.tar.gz'\n", server.URL),
-	)
+	probe := s.withChezmoiProbe(t, applyProbe{
+		Target:      "a",
+		EditPath:    filepath.Join(s.src, ".chezmoiexternal.toml"),
+		EditContent: fmt.Sprintf("[extra]\ntype='archive'\nurl='%s/archive.tar.gz'\n", server.URL),
+	})
 	result := probe.json(t, "sync", "--apply")
 	result.expect(t, true, "external manifest", "a")
 	checkFile(t, s.home, "a", "first\n")

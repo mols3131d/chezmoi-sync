@@ -1,6 +1,6 @@
 # `chezmoi-sync` Architecture
 
-**chezmoi-sync decides what to do. chezmoi does the writing.** chezmoi also owns the source-to-home mapping, the rendered target, and the last recorded state. See [Intent](./INTENT.md) for scope.
+**chezmoi-sync decides what to do. chezmoi does the writing.** chezmoi also owns the source-to-home mapping, the rendered target, and the last recorded state. See [Intent](INTENT.md) for scope.
 
 ```mermaid
 flowchart TD

@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -39,8 +40,20 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func (s sandbox) probe(t *testing.T, mode string) sandbox {
+type applyProbe struct {
+	Target      string
+	EditPath    string
+	EditContent string
+	FailBefore  bool
+	FailAfter   bool
+}
+
+func (s sandbox) withChezmoiProbe(t *testing.T, action applyProbe) sandbox {
 	t.Helper()
+	encoded, err := json.Marshal(action)
+	if err != nil {
+		t.Fatal(err)
+	}
 	real, err := exec.LookPath("chezmoi")
 	if err != nil {
 		t.Fatal(err)
@@ -60,10 +73,10 @@ func (s sandbox) probe(t *testing.T, mode string) sandbox {
 			t.Fatal(err)
 		}
 	}
-	s.env = append(s.env,
+	s.env = append(slices.Clone(s.env),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"TEST_SYNC_REAL_CHEZMOI="+real,
-		"TEST_SYNC_MODE="+mode,
+		"TEST_SYNC_APPLY_PROBE="+string(encoded),
 		"TEST_SYNC_LOG="+filepath.Join(s.root, "calls"),
 	)
 	return s
@@ -100,11 +113,15 @@ func intercept(real string, args []string) int {
 		}
 	}
 	record(command)
-	mode := os.Getenv("TEST_SYNC_MODE")
 	if command == "state" && slices.Contains(args, "set") {
 		record("state set")
 	}
-	if command == "apply" && filepath.Base(args[len(args)-1]) == "b" && mode == "fail-write" {
+	var action applyProbe
+	if err := json.Unmarshal([]byte(os.Getenv("TEST_SYNC_APPLY_PROBE")), &action); err != nil {
+		panic(err)
+	}
+	matchesApply := command == "apply" && action.Target != "" && filepath.Base(args[len(args)-1]) == action.Target
+	if matchesApply && action.FailBefore {
 		return 23
 	}
 	cmd := exec.Command(real, args...)
@@ -115,21 +132,13 @@ func intercept(real string, args []string) int {
 		}
 		panic(err)
 	}
-	if command == "apply" {
-		var data string
-		switch name := filepath.Base(args[len(args)-1]); {
-		case name == "a" && mode == "change-next-source":
-			data = "concurrent source edit\n"
-		case name == "a" && mode == "add-external":
-			data = os.Getenv("TEST_SYNC_EXTERNAL")
-		case name == "c" && mode == "change-earlier-home":
-			data = "changed by later command\n"
+	if matchesApply && action.EditPath != "" {
+		if err := os.WriteFile(action.EditPath, []byte(action.EditContent), 0o600); err != nil {
+			panic(err)
 		}
-		if data != "" {
-			if err := os.WriteFile(os.Getenv("TEST_SYNC_EDIT_TARGET"), []byte(data), 0o600); err != nil {
-				panic(err)
-			}
-		}
+	}
+	if matchesApply && action.FailAfter {
+		return 23
 	}
 	return 0
 }

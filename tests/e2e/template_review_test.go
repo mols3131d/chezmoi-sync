@@ -29,21 +29,22 @@ func TestTemplateReview(t *testing.T) {
 	save(t, s.home, "conflict", "home side\n")
 	save(t, s.src, "conflict.tmpl", "source side\n")
 
-	watched := s.probe(t, "observe")
+	watched := s.withChezmoiProbe(t, applyProbe{})
 	target := filepath.Join(s.home, path)
 	argument := "'" + target + "'"
 	for _, tc := range []struct {
-		args            []string
-		compact, single bool
+		name         string
+		args         []string
+		compact      bool
+		selectedOnly bool
 	}{
-		{[]string{"status"}, true, false},
-		{[]string{"status", "-v"}, false, false},
-		{[]string{"status", "--verbose"}, false, false},
-		{[]string{"status", target}, false, true},
-		{[]string{"sync", "--dry-run"}, false, false},
-		{[]string{"sync", "--apply", path}, false, true},
+		{name: "compact status", args: []string{"status"}, compact: true},
+		{name: "verbose status", args: []string{"status", "-v"}},
+		{name: "status for absolute target", args: []string{"status", target}, selectedOnly: true},
+		{name: "sync preview", args: []string{"sync", "--dry-run"}},
+		{name: "apply selected template", args: []string{"sync", "--apply", path}, selectedOnly: true},
 	} {
-		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			got := watched.cli(t, tc.args...)
 			if got.code != 0 || got.stderr != "" {
 				t.Fatalf("expected successful status, got %+v", got)
@@ -53,7 +54,7 @@ func TestTemplateReview(t *testing.T) {
 				strings.Contains(out+got.stderr, strings.TrimSpace(local)) || strings.Contains(out+got.stderr, "original rendered content") {
 				t.Fatalf("incorrect or sensitive report: %+v", got)
 			}
-			if tc.single {
+			if tc.selectedOnly {
 				if strings.Contains(out, "MM ordinary") || strings.Contains(out, "MM conflict") || strings.Contains(out, preview) {
 					t.Fatalf("expanded explicit selection: %s", out)
 				}

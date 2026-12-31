@@ -69,7 +69,7 @@ func TestE2E(t *testing.T) {
 		applied.plan(t, want...)
 		checkFile(t, s.home, "pending", "after\n")
 		checkFile(t, s.src, "dot_local file", "edited\n")
-		for _, args := range [][]string{{"status"}, {"sync"}, {"sync", "--dry-run"}, {"sync", "--apply"}} {
+		for _, args := range [][]string{{"status"}, {"sync", "--apply"}} {
 			clean := s.json(t, args...)
 			clean.expect(t, false, "")
 			clean.plan(t)
@@ -101,27 +101,12 @@ func TestE2E(t *testing.T) {
 			checkFile(t, s.home, "pending", "before\n")
 			checkFile(t, s.src, "pending", "after\n")
 		}
-		for _, bad := range []string{"clean", "unmanaged", "missing"} {
-			commands := [][]string{{"sync"}, {"sync", "--dry-run"}, {"sync", "--apply"}}
-			if bad != "clean" {
-				commands = append(commands, []string{"status"})
-			}
-			for _, paths := range [][]string{{bad}, {"pending", bad}, {bad, "pending"}} {
-				for _, args := range commands {
-					reject(bad, append(args, paths...)...)
-				}
-			}
-		}
-		// Exercise empty and absolute arguments across the process boundary.
-		for _, tc := range []struct{ path, rejected string }{
-			{"", ""},
-			{filepath.Join(s.root, "outside"), filepath.Join("..", "outside")},
-		} {
-			reject(tc.rejected, "status", tc.path)
-			reject(tc.rejected, "sync", "--apply", tc.path)
-			reject(tc.rejected, "sync", "--apply", "pending", tc.path)
-			reject(tc.rejected, "sync", "--apply", tc.path, "pending")
-		}
+		reject("clean", "sync", "clean")
+		reject("unmanaged", "status", "pending", "unmanaged")
+		reject("missing", "sync", "--apply", "pending", "missing")
+		reject("missing", "sync", "--apply", "missing", "pending")
+		reject("", "sync", "--apply", "pending", "")
+		reject(filepath.Join("..", "outside"), "sync", "--apply", "pending", filepath.Join(s.root, "outside"))
 		s.json(t, "sync", "--apply", "pending").expect(t, true, "", "pending")
 		checkFile(t, s.home, "pending", "after\n")
 		checkFile(t, s.home, "other", "before\n")

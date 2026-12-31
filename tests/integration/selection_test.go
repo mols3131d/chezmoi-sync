@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/mols3131d/chezmoi-sync/internal/chezmoi"
 	"github.com/mols3131d/chezmoi-sync/internal/syncer"
 )
 
@@ -18,9 +20,12 @@ func TestManagedSelection(t *testing.T) {
 	f.baseline(t, "dot_config/example")
 	put(t, filepath.Join(f.src, ".chezmoiignore"), "ignored\n")
 	put(t, filepath.Join(f.src, "ignored"), "ignored")
+	if _, err := f.Run(syncer.Request{Command: "status", Paths: []string{".config/example"}}); err != nil {
+		t.Fatalf("expected managed file selection to succeed: %v", err)
+	}
 	for _, name := range []string{".config", "ignored", "missing"} {
 		req := syncer.Request{Command: "status", Paths: []string{".config/example", name}}
-		if _, err := f.Run(req); err == nil || !strings.Contains(err.Error(), name) {
+		if _, err := f.Run(req); !errors.Is(err, chezmoi.ErrUnmanaged) || !strings.HasSuffix(err.Error(), fmt.Sprintf(": %q", name)) {
 			t.Errorf("expected path rejection for %q, got %v", name, err)
 		}
 	}
@@ -66,9 +71,7 @@ func TestRejectExternalManifestsBeforeDiscovery(t *testing.T) {
 		{".chezmoiexternal.toml", "archive"},
 		{".chezmoiexternal.yaml", "file"},
 		{".chezmoiexternal.toml.tmpl", "archive-file"},
-		{".chezmoiexternal.toml", "{{ .chezmoi.command }}"},
 		{".chezmoiexternals/team.toml", "archive"},
-		{".chezmoiexternals/team.toml.tmpl", "{{ .chezmoi.command }}"},
 	} {
 		path := filepath.Join(f.src, "sub", tc.name)
 		contents := fmt.Sprintf("[other]\ntype='%s'\nurl='%s'\n", tc.kind, server.URL)

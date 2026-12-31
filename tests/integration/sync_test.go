@@ -15,7 +15,7 @@ import (
 
 type fixture struct {
 	syncer.Client
-	src, dest, conf string
+	src, dest string
 }
 
 func put(t *testing.T, path, data string) {
@@ -31,14 +31,7 @@ func expect(t *testing.T, path, want string) {
 func setup(t *testing.T) fixture {
 	t.Helper()
 	src, dest, conf := testenv.Setup(t)
-	env := fixture{src: src, dest: dest, conf: conf}
-	env.configure(t, "")
-	return env
-}
-
-func (env fixture) configure(t *testing.T, extra string) {
-	t.Helper()
-	put(t, env.conf, fmt.Sprintf("sourceDir = %q\n", filepath.ToSlash(env.src))+extra)
+	put(t, conf, fmt.Sprintf("sourceDir = %q\n", filepath.ToSlash(src)))
 	data, err := exec.CommandContext(t.Context(), "chezmoi", "dump-config", "--format=json").Output()
 	if err != nil {
 		t.Fatal(err)
@@ -47,9 +40,10 @@ func (env fixture) configure(t *testing.T, extra string) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Clean(cfg.SourceDir) != env.src || filepath.Clean(cfg.WorkingTree) != env.src || filepath.Clean(cfg.DestDir) != env.dest {
+	if filepath.Clean(cfg.SourceDir) != src || filepath.Clean(cfg.WorkingTree) != src || filepath.Clean(cfg.DestDir) != dest {
 		t.Fatal("chezmoi paths escaped the test fixture")
 	}
+	return fixture{src: src, dest: dest}
 }
 
 func (f fixture) baseline(t *testing.T, paths ...string) {
@@ -122,13 +116,14 @@ func TestReviewAndSelection(t *testing.T) {
 	if err != nil || !slices.Equal(result.Applied, []string{"safe"}) {
 		t.Fatalf("expected only safe to be applied: %+v, %v", result, err)
 	}
-	if len(result.Changes) != 7 {
-		t.Fatalf("changes: %+v", result.Changes)
-	}
+	changes := make([]string, 0, len(result.Changes))
 	for _, item := range result.Changes {
-		if item.Path != "safe" && item.Action != "review" {
-			t.Fatalf("unsafe action: %+v", item)
-		}
+		changes = append(changes, item.Action+" "+item.Path)
+	}
+	slices.Sort(changes)
+	want := []string{"apply safe", "review both", "review link", "review local", "review lost", "review step.sh", "review unknown"}
+	if !slices.Equal(changes, want) {
+		t.Fatalf("changes: got %q, want %q", changes, want)
 	}
 	expect(t, filepath.Join(f.dest, "safe"), "selected")
 	expect(t, filepath.Join(f.dest, "unknown"), "pre-existing")
