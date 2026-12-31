@@ -17,7 +17,7 @@ mise install
 mise run setup
 ```
 
-Keep the [project tools](mise.toml) on the PATH Git uses.
+Setup installs the Git hooks. Keep `mise` on the PATH of the terminal or app that runs Git. The hooks run [mise tasks](mise.toml), which load the project tools.
 
 ## Testing
 

@@ -9,7 +9,7 @@ golangci-lint = "2.16.0"
 [tasks]
 setup = "go run ./scripts/setup.go"
 build = "go run ./scripts/build.go"
-format = "go run ./scripts/format.go"
+format = "go run ./scripts/format.go --"
 update = "go run ./scripts/update.go"
 check = "go run ./scripts/check.go"
 lint = "go run ./scripts/lint.go"
