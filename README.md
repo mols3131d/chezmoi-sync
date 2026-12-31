@@ -27,4 +27,4 @@ Sync previews by default. Before applying, stop other programs that write to the
 chezmoi-sync sync --apply .gitconfig
 ```
 
-See the [command guide](skills/chezmoi-sync-help/SKILL.md) for options, manual review, and what to check if sync stops.
+Run `chezmoi-sync --help` for commands and options. See the [sync guide](skills/chezmoi-sync-help/SKILL.md) for manual review and what to check if sync stops.
