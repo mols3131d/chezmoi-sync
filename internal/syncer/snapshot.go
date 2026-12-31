@@ -237,11 +237,7 @@ func inspectSnapshots(cfg config) ([]SnapshotInfo, string, error) {
 	return infos, interrupted, nil
 }
 
-type snapshotWrite struct {
-	path, sourcePath, action, digest string
-}
-
-func (c Client) beginSnapshot(cfg config, writes []snapshotWrite) (*snapshotHandle, error) {
+func (c Client) beginSnapshot(cfg config, changes []Change) (*snapshotHandle, error) {
 	if err := cfg.checkRoots(); err != nil {
 		return nil, err
 	}
@@ -289,19 +285,19 @@ func (c Client) beginSnapshot(cfg config, writes []snapshotWrite) (*snapshotHand
 	if err != nil {
 		return nil, err
 	}
-	paths := make([]string, len(writes))
-	for i, write := range writes {
-		paths[i] = write.path
-		e, ok := entries[write.path]
+	paths := make([]string, len(changes))
+	for i, item := range changes {
+		paths[i] = item.Path
+		e, ok := entries[item.Path]
 		if !ok {
-			return nil, fmt.Errorf("%q: planned path missing from local snapshot inventory", write.path)
+			return nil, fmt.Errorf("%q: planned path missing from local snapshot inventory", item.Path)
 		}
-		if filepath.Join(cfg.WorkingTree, filepath.FromSlash(e.Source.RelPath)) != filepath.Clean(write.sourcePath) {
-			return nil, fmt.Errorf("%q: source mapping changed: %w", write.path, errChanged)
+		if filepath.Join(cfg.WorkingTree, filepath.FromSlash(e.Source.RelPath)) != filepath.Clean(item.file.SourceAbsolute) {
+			return nil, fmt.Errorf("%q: source mapping changed: %w", item.Path, errChanged)
 		}
-		e.PlannedAction = write.action
-		e.PlannedSHA256 = write.digest
-		entries[write.path] = e
+		e.PlannedAction = item.Action
+		e.PlannedSHA256 = item.expected().ContentsSHA256
+		entries[item.Path] = e
 	}
 	m := snapshotManifest{
 		Version:   snapshotVersion,

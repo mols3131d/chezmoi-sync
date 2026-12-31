@@ -79,11 +79,11 @@ func checkCaptureMismatch(t *testing.T, staged bool) {
 		t.Fatalf("expected a capture, got %v, %v", plan, err)
 	}
 	item := plan[0]
-	cfg.journal.snapshot, err = f.beginSnapshot(cfg, snapshotWrites(plan))
+	cfg.journal.snapshot, err = f.beginSnapshot(cfg, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.journal.begin(cfg, item.journalWrite(), nil, nil); err != nil {
+	if err := cfg.journal.begin(cfg, item, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	before := entry{Type: "file", Mode: item.sourceMode, ContentsSHA256: item.target}
