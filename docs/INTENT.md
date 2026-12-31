@@ -10,3 +10,5 @@ agent_instructions:
 - Follow `chezmoi`'s rules.
 - Work with the user's current `chezmoi` settings.
 - Add only features that `chezmoi` does not have.
+- Decide which files to apply or re-add, and leave conflicts untouched.
+- Run the chosen chezmoi commands with the user’s existing settings.

@@ -16,17 +16,6 @@ import (
 	"time"
 )
 
-const marker = "TEST_BLOCK_12345"
-
-const supportsReplacement = runtime.GOOS == "linux" || runtime.GOOS == "windows"
-
-func requireReplacement(t *testing.T) {
-	t.Helper()
-	if !supportsReplacement {
-		t.Skip("scenario requires replacing an existing file")
-	}
-}
-
 func executable(name string) string {
 	if runtime.GOOS == "windows" {
 		return name + ".exe"
@@ -46,7 +35,7 @@ func buildCLI(t *testing.T) string {
 	if testing.Short() {
 		t.Skip("requires external tools")
 	}
-	for _, name := range []string{"git", "chezmoi", "betterleaks"} {
+	for _, name := range []string{"git", "chezmoi"} {
 		if _, err := exec.LookPath(name); err != nil {
 			t.Fatalf("install %s or use -short: %v", name, err)
 		}
@@ -113,8 +102,9 @@ func newSandbox(t *testing.T, bin string) sandbox {
 		t.Fatal("chezmoi paths escaped the test sandbox")
 	}
 	s.src = src
-	save(t, s.src, ".chezmoiignore", ".betterleaks*.toml\n")
-	save(t, s.src, ".betterleaks.toml", "[[rules]]\nid = 'test-finding'\ndescription = 'synthetic marker'\nregex = 'TEST_BLOCK_[0-9]{5}'\n")
+	if err := os.MkdirAll(s.src, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	return s
 }
 
@@ -200,41 +190,15 @@ func (s sandbox) initGit(t *testing.T) {
 func (s sandbox) cli(t *testing.T, args ...string) output {
 	t.Helper()
 	result := s.run(t, s.bin, args...)
-	if strings.Contains(result.stdout, marker) || strings.Contains(result.stderr, marker) {
-		t.Fatal("synthetic finding exposed by CLI")
-	}
 	return result
 }
 
 // Decode the public wire format independently of syncer's Go structs.
-type restoreAction struct {
-	Path, Home, Source, Baseline string
-	LaterEdit                    bool `json:"later_edit"`
-}
-
 type report struct {
-	RestoreID                             string `json:"restore_id"`
-	Restore                               []restoreAction
-	LaterEdits                            []string `json:"later_edits"`
-	RestoreApplied                        bool     `json:"restore_applied"`
-	Changes                               []struct{ Path, Action, Status string }
-	Applied                               []string
-	Unverified                            []string
-	Failed, Skipped, Remaining, Recovered []string
-	Recovery                              []struct {
-		Path, Action, Stage     string
-		Parents, Earlier, Later []string
-	}
-	Snapshots []struct {
-		Index      int
-		ID, Status string
-	}
-	Checked *bool
-	Error   string
-	Git     *struct {
-		Behind int
-		Dirty  bool
-	}
+	Changes                              []struct{ Path, Action, Status string }
+	Applied, Unverified, Failed, Skipped []string
+	Checked                              *bool
+	Error                                string
 }
 
 func (s sandbox) json(t *testing.T, args ...string) report {
@@ -287,5 +251,19 @@ func (r report) plan(t *testing.T, want ...string) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("plan = %q, want %q", got, want)
+	}
+}
+
+func requireUnix(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix permissions or shell")
+	}
+}
+
+func wantMissing(t *testing.T, root, name string) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
+		t.Fatalf("%s should be absent: %v", name, err)
 	}
 }

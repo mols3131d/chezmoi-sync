@@ -11,10 +11,7 @@ import (
 func TestReviewReport(t *testing.T) {
 	var out, diag bytes.Buffer
 	opts := reportOptions{command: "status"}
-	r := syncer.Report{
-		Git:       &syncer.Repository{Dirty: true},
-		Snapshots: []syncer.SnapshotInfo{{ID: "old", Status: "complete"}},
-	}
+	r := syncer.Report{}
 	printReport(&out, &diag, r, opts)
 	if out.Len() != 0 || diag.Len() != 0 {
 		t.Fatalf("clean status: %q / %q", out.String(), diag.String())
@@ -23,11 +20,11 @@ func TestReviewReport(t *testing.T) {
 		{Status: " M", Path: ".bashrc", Action: "apply", Reason: "source changed"},
 		{Status: "MM", Path: ".gitconfig", Action: "review", Review: syncer.ReviewInfo{Kind: syncer.TemplateEdit}},
 		{Status: "MM", Path: "other", Action: "review", Review: syncer.ReviewInfo{Kind: syncer.BothChanged}},
-		{Status: "??", Path: "pending", Action: "review", Reason: "unfinished sync; inspect with recover"},
+		{Status: "??", Path: "pending", Action: "review", Reason: "special entry; not evaluated automatically"},
 	}
 	printReport(&out, &diag, r, opts)
 	want := " M .bashrc  apply\nMM .gitconfig  review  (template edited at home)\n" +
-		"MM other  review  (both changed)\n?? pending  review  (unfinished sync; inspect with recover)\n" +
+		"MM other  review  (both changed)\n?? pending  review  (special entry; not evaluated automatically)\n" +
 		"\nRun 'chezmoi-sync status -v' for review steps.\n"
 	if out.String() != want || diag.Len() != 0 {
 		t.Fatalf("compact status: %q / %q", out.String(), diag.String())
@@ -43,9 +40,6 @@ func TestReviewReport(t *testing.T) {
 func TestReviewRequiresEvidence(t *testing.T) {
 	var out, diag bytes.Buffer
 	r := syncer.Report{
-		Git:         &syncer.Repository{Conflicted: true},
-		Interrupted: "restore interrupted",
-		Recovery:    []syncer.Recovery{{Path: "unfinished", Action: "apply"}},
 		Changes: []syncer.Change{
 			{Status: "MM", Path: "unknown", Action: "review", Reason: "no usable baseline"},
 			{Status: "MM", Path: "misleading", Action: "review", Reason: "home edit of a template; edit the source template"},
@@ -53,7 +47,7 @@ func TestReviewRequiresEvidence(t *testing.T) {
 		},
 	}
 	printReport(&out, &diag, r, reportOptions{command: "sync"})
-	for _, want := range []string{"conflicted=true", "restore interrupted", "unfinished apply:", "no usable baseline", "unconfirmed"} {
+	for _, want := range []string{"no usable baseline", "unconfirmed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in %q", want, out.String())
 		}

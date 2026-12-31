@@ -1,6 +1,10 @@
 package syncer
 
-import "path/filepath"
+import (
+	"path/filepath"
+
+	"github.com/mols3131d/chezmoi-sync/internal/chezmoi"
+)
 
 // ReviewInfo augments human output without changing the machine-readable reason.
 type ReviewInfo struct {
@@ -19,15 +23,14 @@ const (
 
 // HomeTarget returns the absolute managed destination for a suggested command.
 func (item Change) HomeTarget() string {
-	return filepath.Clean(item.file.Absolute)
+	return filepath.Clean(item.File.Absolute)
 }
 
-// A review stops sync before write preflight. Independently confirm the
-// managed mapping and render before suggesting commands for a home edit.
-func (c Client) templateReview(cfg config, item Change, rendered targetEntry, target []byte) ReviewInfo {
-	source, err := filepath.Rel(cfg.WorkingTree, item.file.SourceAbsolute)
+// Confirm the managed mapping and render before suggesting commands for a home edit.
+func (c Client) templateReview(cfg chezmoi.Config, item Change, renderMatchesDump bool) ReviewInfo {
+	source, err := filepath.Rel(cfg.WorkingTree, item.File.SourceAbsolute)
 	if err != nil || !filepath.IsLocal(source) || source == "." ||
-		item.Status != "MM" || rendered.Contents != string(target) || c.checkMapping(item) != nil {
+		item.Status != "MM" || !renderMatchesDump || c.CheckMapping(item.File) != nil {
 		return ReviewInfo{Kind: UnconfirmedTemplate}
 	}
 	return ReviewInfo{Kind: TemplateEdit, Source: filepath.ToSlash(source)}

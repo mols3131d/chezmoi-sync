@@ -24,7 +24,6 @@ jobs:
         run: |
           go version
           chezmoi --version
-          betterleaks --version
           go mod tidy -diff
           go mod verify
       - run: go run ./scripts/format.go

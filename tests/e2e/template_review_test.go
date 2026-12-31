@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"maps"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -33,25 +32,20 @@ func TestTemplateReview(t *testing.T) {
 	watched := s.probe(t, "observe")
 	target := filepath.Join(s.home, path)
 	argument := "'" + target + "'"
-	separate := preview + "'" + filepath.Join(s.home, "ordinary") + "'"
 	for _, tc := range []struct {
-		args                     []string
-		compact, single, blocked bool
+		args            []string
+		compact, single bool
 	}{
-		{[]string{"status"}, true, false, false},
-		{[]string{"status", "-v"}, false, false, false},
-		{[]string{"status", "--verbose"}, false, false, false},
-		{[]string{"status", target}, false, true, false},
-		{[]string{"sync", "--dry-run"}, false, false, true},
-		{[]string{"sync", "--apply", path}, false, true, true},
+		{[]string{"status"}, true, false},
+		{[]string{"status", "-v"}, false, false},
+		{[]string{"status", "--verbose"}, false, false},
+		{[]string{"status", target}, false, true},
+		{[]string{"sync", "--dry-run"}, false, false},
+		{[]string{"sync", "--apply", path}, false, true},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			got := watched.cli(t, tc.args...)
-			if tc.blocked {
-				if got.code != 1 || !strings.Contains(got.stderr, "review required") {
-					t.Fatalf("expected a blocked sync, got %+v", got)
-				}
-			} else if got.code != 0 || got.stderr != "" {
+			if got.code != 0 || got.stderr != "" {
 				t.Fatalf("expected successful status, got %+v", got)
 			}
 			out := got.stdout
@@ -83,8 +77,7 @@ func TestTemplateReview(t *testing.T) {
 					t.Errorf("missing %q in %s", want, out)
 				}
 			}
-			if strings.Contains(out, hint) || strings.Count(out, "chezmoi diff") != 1 || strings.Count(out, "chezmoi edit") != 1 ||
-				(!tc.single && !strings.Contains(out, separate)) {
+			if strings.Contains(out, hint) || strings.Count(out, "chezmoi diff") != 1 || strings.Count(out, "chezmoi edit") != 1 {
 				t.Fatalf("unexpected review commands: %s", out)
 			}
 		})
@@ -111,44 +104,17 @@ func TestTemplateReview(t *testing.T) {
 			"reason": "home edit of a template; edit the source template",
 		}
 		if err := json.Unmarshal([]byte(got.stdout), &result); err != nil || got.stderr != "" ||
-			result.Checked == nil || *result.Checked || strings.Contains(got.stdout, "chezmoi diff") ||
+			result.Checked == nil || *result.Checked != (args[0] == "sync") || strings.Contains(got.stdout, "chezmoi diff") ||
 			len(result.Changes) != 1 || !maps.Equal(result.Changes[0], want) {
 			t.Fatalf("unexpected JSON report for %v: %+v", args, got)
 		}
-		if args[0] == "status" && (got.code != 0 || result.Error != "") ||
-			args[0] == "sync" && (got.code != 1 || !strings.Contains(result.Error, "review required")) {
+		if got.code != 0 || result.Error != "" {
 			t.Fatalf("unexpected JSON exit or error for %v: %+v", args, got)
 		}
 	}
 	r := s.json(t, "sync", "--dry-run", "--", filepath.Join(s.home, "ordinary"))
 	r.expect(t, true, "")
 	r.plan(t, "re-add ordinary")
-
-	s.initGit(t)
-	s.git(t, "switch", "-c", "local", "--track", "shared")
-	checkPreview := func(gitState string, wantPreview bool) {
-		t.Helper()
-		got := watched.cli(t, "status", "-v", target, "ordinary")
-		out := got.stdout
-		if got.code != 0 || got.stderr != "" || !slices.Contains(strings.Fields(out), gitState) ||
-			!strings.Contains(out, "MM ordinary  re-add") || strings.Contains(out, "MM conflict") ||
-			!strings.Contains(out, source) ||
-			!strings.Contains(out, "chezmoi diff --reverse -- "+argument) ||
-			!strings.Contains(out, "chezmoi edit --apply=false --watch=false -- "+argument) {
-			t.Fatalf("unexpected review with %s: %+v", gitState, got)
-		}
-		if wantPreview && !strings.Contains(out, "Preview separately: "+separate) {
-			t.Fatalf("missing separate preview: %s", out)
-		}
-		if !wantPreview && (strings.Contains(out, "Preview separately:") || strings.Contains(out, preview)) {
-			t.Fatalf("unexpected separate preview while behind: %s", out)
-		}
-	}
-	checkPreview("behind=0", true)
-	s.git(t, "switch", "shared")
-	s.git(t, "commit", "--allow-empty", "-m", "advance upstream without changing files")
-	s.git(t, "switch", "local")
-	checkPreview("behind=1", false)
 
 	for call := range strings.Lines(watched.calls(t)) {
 		switch strings.TrimSpace(call) {

@@ -25,6 +25,12 @@ linters:
   settings:
     depguard:
       rules:
+        chezmoi-boundary:
+          files:
+            - "**/internal/chezmoi/**"
+          deny:
+            - pkg: github.com/mols3131d/chezmoi-sync/internal/syncer$
+              desc: chezmoi operations must not depend on sync planning.
         production:
           files:
             - "!$test"
@@ -50,25 +56,4 @@ linters:
         source: '^\s*fmt\.Fprint(f|ln)?\((stdout|stderr|out)[,)]'
       - linters: [errcheck]
         path: '^internal/cli/commands\.go$'
-        source: '^\s*(cmd\.Help\(\)|cmd\.RegisterFlagCompletionFunc\("path-style",|flags\.MarkHidden\("apply"\))'
-      # Best-effort cleanup of temporary entries, not managed paths.
-      - linters: [errcheck]
-        path: "^internal/syncer/"
-        source: '^\s*defer (os|j\.dir|dir|catalog)\.Remove(All)?\((tmp|tmpName|dir)\)$'
-      # Read guards, directory handles and journal locks, not output files.
-      - linters: [errcheck]
-        path: '^internal/syncer/(delegated|journal|lock_windows|sync|writer_windows)\.go$'
-        source: '^\s*(defer )?(j\.lock|guard|parent|lock)\.Close\(\)$'
-      - linters: [errcheck]
-        path: '^internal/syncer/(snapshot_inventory|lock_unix|writer_linux)\.go$'
-        source: '^\s*(defer )?(d|f)\.Close\(\)$'
-      - linters: [errcheck]
-        path: '(_test\.go$|^internal/testenv/)'
-        source: '^\s*(t\.Cleanup\(func\(\) \{ |defer )?((guard|editor|observer|writer|f)\.Close\(\)|unix\.Close\(watch\)|os\.Chmod\((path|journal), 0o700\))'
-      # These probes inspect direct syscall and process results.
-      - linters: [errorlint]
-        path: '^(internal/testenv/writer_linux|tests/e2e/probe_test)\.go$'
-        source: 'case unix\.EOPNOTSUPP,|err\.\(\*exec\.ExitError\)'
-      - linters: [errorlint]
-        path: '^internal/syncer/writer_windows\.go$'
-        source: 'err == windows\.(ERROR|STATUS)_SHARING_VIOLATION'
+        source: '^\s*cmd\.RegisterFlagCompletionFunc\("path-style",'
