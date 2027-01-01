@@ -108,7 +108,7 @@ func TestCLIPolicy(t *testing.T) {
 		if verbose.code != 0 || verbose.stderr != "" {
 			t.Fatalf("verbose status failed: %+v", verbose)
 		}
-		for _, detail := range []string{"Compare", "git:", "snapshot 1 ", "source changed", filepath.Join(s.home, "incoming")} {
+		for _, detail := range []string{"Compare", "source changed", filepath.Join(s.home, "incoming")} {
 			if !strings.Contains(verbose.stdout, detail) {
 				t.Errorf("missing %q in %q", detail, verbose.stdout)
 			}
@@ -117,15 +117,11 @@ func TestCLIPolicy(t *testing.T) {
 		if selected.code != 0 || selected.stderr != "" || !strings.Contains(selected.stdout, "Compare") || strings.Contains(selected.stdout, "MM two") {
 			t.Fatalf("unexpected selected guidance: %+v", selected)
 		}
-		blocked := s.cli(t, "sync", "--apply")
-		if blocked.code != 1 || !strings.Contains(blocked.stdout, "Compare") || !strings.Contains(blocked.stderr, "review required") {
-			t.Fatalf("unexpected blocked sync: %+v", blocked)
-		}
 		r := s.trailingJSON(t, "sync", "--apply", "one", "-v", "-p", "absolute")
-		r.expect(t, false, "review required")
+		r.expect(t, true, "")
 		r.plan(t, "review one")
-		if strings.Contains(r.Error, "Compare") || r.Git == nil || len(r.Snapshots) != 1 {
-			t.Fatalf("unexpected JSON report: %+v", r)
+		if len(r.Skipped) != 1 || r.Skipped[0] != "one" {
+			t.Fatalf("expected untouched conflict, got %+v", r)
 		}
 		checkFile(t, s.home, "incoming", "before\n")
 		checkFile(t, s.src, "local", "before\n")

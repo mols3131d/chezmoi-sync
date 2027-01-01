@@ -1,6 +1,8 @@
 package syncer
 
 import (
+	"fmt"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -17,19 +19,16 @@ func put(t *testing.T, path, data string) {
 	testenv.Put(t, path, data)
 }
 
-func expect(t *testing.T, path, want string) {
-	t.Helper()
-	testenv.Expect(t, path, want)
-}
-
 func setup(t *testing.T) fixture {
 	t.Helper()
 	src, dest, conf := testenv.Setup(t)
-	root := filepath.Dir(dest)
-	return fixture{Client{[]string{
-		"--config", conf, "--source", src, "--working-tree", src, "--destination", dest,
-		"--cache", filepath.Join(root, "cache"), "--persistent-state", filepath.Join(root, "state"),
-	}}, src, dest}
+	put(t, conf, fmt.Sprintf("sourceDir = %q\n", filepath.ToSlash(src)))
+	env := fixture{src: src, dest: dest}
+	cfg, err := env.ReadConfig()
+	if err != nil || filepath.Clean(cfg.DestDir) != dest || filepath.Clean(cfg.WorkingTree) != src {
+		t.Fatalf("chezmoi paths escaped the test fixture: %+v, %v", cfg, err)
+	}
+	return env
 }
 
 func (env fixture) baseline(t *testing.T, paths ...string) {
@@ -37,7 +36,7 @@ func (env fixture) baseline(t *testing.T, paths ...string) {
 	for _, path := range paths {
 		put(t, filepath.Join(env.src, path), "original\n")
 	}
-	if _, err := env.output("apply"); err != nil {
+	if err := exec.CommandContext(t.Context(), "chezmoi", "--no-tty", "apply").Run(); err != nil {
 		t.Fatal(err)
 	}
 }

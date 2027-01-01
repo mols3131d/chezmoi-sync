@@ -1,7 +1,6 @@
 [tools]
 go = "1.27"
 chezmoi = "2.75.0"
-betterleaks = "2.0"
 lefthook = "2.3.3"
 biome = "2.6.12"
 golangci-lint = "2.16.0"

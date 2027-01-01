@@ -68,11 +68,18 @@ func Setup(t *testing.T) (src, dest, conf string) {
 	}
 	conf = filepath.Join(config, "chezmoi", "chezmoi.toml")
 	Put(t, conf, "")
-	Put(t, filepath.Join(src, ".betterleaks.toml"), `[[rules]]
-id = "test-finding"
-description = "synthetic marker"
-regex = 'TEST_BLOCK_[0-9]{5}'
-`)
-	Put(t, filepath.Join(src, ".chezmoiignore"), ".betterleaks*.toml\n")
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	return src, dest, conf
+}
+
+func OpenRoot(t *testing.T, path string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	return root
 }

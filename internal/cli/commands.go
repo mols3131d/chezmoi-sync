@@ -5,10 +5,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
-
 	"github.com/mols3131d/chezmoi-sync/internal/syncer"
+	"github.com/spf13/cobra"
 )
 
 type options struct {
@@ -28,7 +26,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "help":
 		cmd, rest, err := root.Find(args[1:])
 		if err != nil || len(rest) > 0 {
-			fmt.Fprintln(stderr, "Usage: chezmoi-sync help [status|update|sync|restore|recover|snapshot|completion]")
+			fmt.Fprintln(stderr, "Usage: chezmoi-sync help [status|sync|completion]")
 			return 2
 		}
 		if cmd == root {
@@ -36,7 +34,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 		cmd.InitDefaultHelpFlag()
-		cmd.Help()
+		if err := cmd.Help(); err != nil {
+			return usageError(stderr, err)
+		}
 		return 0
 	case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 	// Cobra registers the completion protocol during Execute.
@@ -127,8 +127,8 @@ func commandArgs(root *cobra.Command, args []string) ([]string, error) {
 
 func (o *options) commonFlags(cmd *cobra.Command) {
 	f := cmd.PersistentFlags()
-	f.BoolVarP(&o.dryRun, "dry-run", "n", false, "preview sync or restore")
-	f.BoolVarP(&o.verbose, "verbose", "v", false, "show reasons, Git details and snapshots")
+	f.BoolVarP(&o.dryRun, "dry-run", "n", false, "preview sync")
+	f.BoolVarP(&o.verbose, "verbose", "v", false, "show reasons for proposed actions")
 	f.BoolVar(&o.json, "json", false, "print JSON")
 	f.FuncP("path-style", "p", "display relative or absolute destination paths", func(style string) error {
 		if style != "relative" && style != "absolute" {
@@ -147,16 +147,9 @@ func newRoot(stdout, stderr io.Writer, o *options) *cobra.Command {
 	o.commonFlags(root)
 	root.AddCommand(
 		o.requestCommand("status [path ...]", "Show pending changes"),
-		o.requestCommand("update", "Pull and refresh the plan"),
 		o.requestCommand("sync [path ...]", "Preview or apply changes"),
-		o.requestCommand("recover path", "Check an interrupted write"),
-		o.requestCommand("restore <selector>", "Short form of snapshot restore"),
 	)
-	snapshot := &cobra.Command{Use: "snapshot", Short: "List or restore snapshots", Args: cobra.NoArgs}
-	snapshot.AddCommand(o.requestCommand("list", "List snapshots"), o.requestCommand("restore <selector>", "Preview or restore a snapshot"))
-	root.AddCommand(snapshot)
 	root.InitDefaultCompletionCmd()
-	// Cobra otherwise prints help and succeeds for unknown subcommands.
 	for _, group := range root.Commands() {
 		if group.HasSubCommands() {
 			group.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
@@ -170,13 +163,12 @@ func (o *options) requestCommand(use, short string) *cobra.Command {
 	cmd := &cobra.Command{Use: use, Short: short}
 	name := cmd.Name()
 	req := syncer.Request{Command: name}
-	if name == "list" {
-		req.Command = "snapshot list"
-	}
 	cmd.SetHelpTemplate(commandHelp[name] + "\n" + commonHelp + "\n")
-	writeFlags(cmd.Flags(), &req)
-	if name != "status" && name != "sync" && name != "recover" {
-		cmd.ValidArgsFunction = cobra.NoFileCompletions
+	flags := cmd.Flags()
+	flags.BoolVar(&req.Apply, "apply", false, "run chezmoi write commands")
+	if name != "sync" {
+		// Route invalid apply requests through the same error report as sync.
+		_ = flags.MarkHidden("apply")
 	}
 	cmd.Run = func(cmd *cobra.Command, paths []string) {
 		req.Paths = paths
@@ -184,15 +176,4 @@ func (o *options) requestCommand(use, short string) *cobra.Command {
 		o.code = execute(req, *o, cmd.OutOrStdout(), cmd.ErrOrStderr())
 	}
 	return cmd
-}
-
-func writeFlags(flags *pflag.FlagSet, req *syncer.Request) {
-	// Keep recognized but invalid combinations in syncer's request validation.
-	flags.BoolVar(&req.Apply, "apply", false, "confirm writes")
-	if req.Command == "restore" {
-		flags.BoolVar(&req.Force, "force", false, "discard previewed later edits")
-	}
-	if req.Command != "restore" && req.Command != "sync" && req.Command != "recover" {
-		flags.MarkHidden("apply")
-	}
 }

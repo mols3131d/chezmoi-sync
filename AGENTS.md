@@ -8,4 +8,5 @@
 - Edit documentation: `docs/AGENTS.md`
 - Change implementation: `internal/AGENTS.md`
 - Set up development, run tests, or contribute: `CONTRIBUTING.md`
-- Choose CLI commands or options: `skills/chezmoi-sync-help/SKILL.md`
+- Look up CLI commands or options: `chezmoi-sync --help` or the subcommand's `--help`
+- Review pending changes or troubleshoot sync: `skills/chezmoi-sync-help/SKILL.md`

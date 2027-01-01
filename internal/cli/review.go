@@ -13,7 +13,6 @@ import (
 func printChanges(out io.Writer, r syncer.Report, opts reportOptions) {
 	details := opts.verbose || opts.command == "sync" || (opts.command == "status" && opts.targets == 1)
 	var review, template bool
-	var preview string
 	for _, item := range r.Changes {
 		fmt.Fprintf(out, "%s %s  %s", item.Status, opts.path(item.Path), item.Action)
 		if item.Action != "review" {
@@ -21,9 +20,6 @@ func printChanges(out io.Writer, r syncer.Report, opts reportOptions) {
 				fmt.Fprintf(out, "  (%s)", item.Reason)
 			}
 			fmt.Fprintln(out)
-			if preview == "" && (item.Action == "apply" || item.Action == "re-add") {
-				preview = commandTarget(item.HomeTarget(), runtime.GOOS == "windows")
-			}
 			continue
 		}
 		review = true
@@ -55,10 +51,6 @@ func printChanges(out io.Writer, r syncer.Report, opts reportOptions) {
 		} else {
 			fmt.Fprintln(out, "\nRun 'chezmoi-sync status -v' for review steps.")
 		}
-	}
-	blocked := len(r.Recovery) > 0 || r.Interrupted != "" || (r.Git != nil && (r.Git.Conflicted || r.Git.Behind > 0))
-	if template && preview != "" && !blocked {
-		fmt.Fprintf(out, "\nPreview separately: chezmoi-sync sync --dry-run -- %s\n", preview)
 	}
 }
 

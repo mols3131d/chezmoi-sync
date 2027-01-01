@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,17 +11,21 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/mols3131d/chezmoi-sync/internal/chezmoi"
 	"github.com/mols3131d/chezmoi-sync/internal/syncer"
 )
 
 func TestManagedSelection(t *testing.T) {
 	f := setup(t)
 	f.baseline(t, "dot_config/example")
-	put(t, filepath.Join(f.src, ".chezmoiignore"), ".betterleaks*.toml\nignored\n")
+	put(t, filepath.Join(f.src, ".chezmoiignore"), "ignored\n")
 	put(t, filepath.Join(f.src, "ignored"), "ignored")
+	if _, err := f.Run(syncer.Request{Command: "status", Paths: []string{".config/example"}}); err != nil {
+		t.Fatalf("expected managed file selection to succeed: %v", err)
+	}
 	for _, name := range []string{".config", "ignored", "missing"} {
 		req := syncer.Request{Command: "status", Paths: []string{".config/example", name}}
-		if _, err := f.Run(req); err == nil || !strings.Contains(err.Error(), name) {
+		if _, err := f.Run(req); !errors.Is(err, chezmoi.ErrUnmanaged) || !strings.HasSuffix(err.Error(), fmt.Sprintf(": %q", name)) {
 			t.Errorf("expected path rejection for %q, got %v", name, err)
 		}
 	}
@@ -28,23 +33,17 @@ func TestManagedSelection(t *testing.T) {
 
 func TestDeferredEntries(t *testing.T) {
 	f := setup(t)
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		requests.Add(1)
-	}))
-	defer server.Close()
-	put(t, filepath.Join(f.src, ".chezmoiexternals", "files.toml"), fmt.Sprintf("[remote]\ntype='file'\nurl='%s'\n", server.URL))
 	put(t, filepath.Join(f.src, "modify_other"), "#!/bin/sh\necho hit > \"$HOME/probe\"\ncat\n")
 	put(t, filepath.Join(f.src, "encrypted_secret"), "not encrypted")
-	// With no safe targets, an unqualified status would evaluate all three.
-	for _, paths := range [][]string{nil, {"other"}, {"remote", "secret"}} {
+	// With no safe targets, do not fall back to an unqualified native status.
+	for _, paths := range [][]string{nil, {"other"}, {"secret"}} {
 		result, err := f.Run(syncer.Request{Command: "status", Paths: paths})
 		if err != nil {
 			t.Fatalf("status %v: %v", paths, err)
 		}
 		want := paths
 		if paths == nil {
-			want = []string{"other", "remote", "secret"}
+			want = []string{"other", "secret"}
 		}
 		if len(result.Changes) != len(want) {
 			t.Fatalf("expected %v, got %v", want, result.Changes)
@@ -58,12 +57,9 @@ func TestDeferredEntries(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.dest, "probe")); !os.IsNotExist(err) {
 		t.Fatalf("modify script was not isolated: %v", err)
 	}
-	if n := requests.Load(); n != 0 {
-		t.Fatalf("unexpected external requests: %d", n)
-	}
 }
 
-func TestRejectEagerExternalsBeforeDiscovery(t *testing.T) {
+func TestRejectExternalManifestsBeforeDiscovery(t *testing.T) {
 	f := setup(t)
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -73,13 +69,16 @@ func TestRejectEagerExternalsBeforeDiscovery(t *testing.T) {
 	put(t, filepath.Join(f.src, "chosen"), "safe")
 	for _, tc := range []struct{ name, kind string }{
 		{".chezmoiexternal.toml", "archive"},
+		{".chezmoiexternal.yaml", "file"},
 		{".chezmoiexternal.toml.tmpl", "archive-file"},
-		{".chezmoiexternal.toml", "{{ .chezmoi.command }}"},
 		{".chezmoiexternals/team.toml", "archive"},
-		{".chezmoiexternals/team.toml.tmpl", "{{ .chezmoi.command }}"},
 	} {
 		path := filepath.Join(f.src, "sub", tc.name)
-		put(t, path, fmt.Sprintf("[other]\ntype='%s'\nurl='%s'\n", tc.kind, server.URL))
+		contents := fmt.Sprintf("[other]\ntype='%s'\nurl='%s'\n", tc.kind, server.URL)
+		if tc.kind == "file" {
+			contents = fmt.Sprintf("other:\n  type: file\n  url: %q\n", server.URL)
+		}
+		put(t, path, contents)
 		_, err := f.Run(syncer.Request{Command: "status", Paths: []string{"chosen"}})
 		if err == nil || !strings.Contains(err.Error(), "external manifest") {
 			t.Errorf("expected external manifest rejection for %s (%q), got %v", tc.name, tc.kind, err)
@@ -88,34 +87,61 @@ func TestRejectEagerExternalsBeforeDiscovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	put(t, filepath.Join(f.src, ".chezmoiignore"), "sub/\n")
+	put(t, filepath.Join(f.src, "sub", ".chezmoiexternal.toml"),
+		fmt.Sprintf("[other]\ntype='archive'\nurl='%s'\n", server.URL))
+	if _, err := f.Run(syncer.Request{Command: "status", Paths: []string{"chosen"}}); err == nil || !strings.Contains(err.Error(), "external manifest") {
+		t.Fatalf("expected the same policy for ignored externals: %v", err)
+	}
 	if n := requests.Load(); n != 0 {
-		t.Fatalf("unexpected attempts to download an external archive: %d", n)
+		t.Fatalf("unexpected external requests: %d", n)
 	}
 }
 
-func TestExternalDirectoryExceptions(t *testing.T) {
+func TestIncompleteCreateInventory(t *testing.T) {
 	f := setup(t)
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		requests.Add(1)
-	}))
-	defer server.Close()
+	put(t, filepath.Join(f.src, ".chezmoiignore"), "ignored\n")
+	put(t, filepath.Join(f.src, "create_ignored"), "ignored")
+	put(t, filepath.Join(f.src, "a"), "safe")
+	put(t, filepath.Join(f.src, "create_b"), "blocked")
+	put(t, filepath.Join(f.src, "z"), "after the blocked file")
+	if err := os.Mkdir(filepath.Join(f.dest, "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := f.Run(syncer.Request{Command: "status"})
+	if err == nil || !strings.Contains(err.Error(), "incomplete managed list") {
+		t.Fatalf("incomplete listing must fail: %v", err)
+	}
+	result, err := f.Run(syncer.Request{Command: "sync", Apply: true, Paths: []string{"a"}})
+	if err != nil || len(result.Applied) != 1 || result.Applied[0] != "a" {
+		t.Fatalf("explicit file should still be applied: %+v, %v", result, err)
+	}
+	expect(t, filepath.Join(f.dest, "a"), "safe")
+	if _, err := os.Stat(filepath.Join(f.dest, "z")); !os.IsNotExist(err) {
+		t.Fatalf("unselected file was changed: %v", err)
+	}
+}
+
+func TestIgnoredCreateInventory(t *testing.T) {
+	f := setup(t)
+	put(t, filepath.Join(f.src, ".chezmoiignore"), "ignored\n.config/\n")
+	put(t, filepath.Join(f.src, "create_ignored"), "ignored")
+	put(t, filepath.Join(f.src, "dot_config", "create_other.tmpl"), "ignored")
 	put(t, filepath.Join(f.src, "chosen"), "safe")
-	put(t, filepath.Join(f.src, "private_dot_cache", ".chezmoiexternal.toml"),
-		fmt.Sprintf("[other]\ntype='archive'\nurl='%s'\n", server.URL))
-	request := syncer.Request{Command: "status", Paths: []string{"chosen"}}
-	rules := filepath.Join(f.src, ".chezmoiignore")
-	put(t, rules, ".betterleaks*.toml\n.cache/\n")
-	if result, err := f.Run(request); err != nil || len(result.Changes) != 1 {
-		t.Fatalf("ignored archive affected selection: %+v, %v", result, err)
+
+	status, err := f.Run(syncer.Request{Command: "status"})
+	if err != nil || len(status.Changes) != 1 || status.Changes[0].Path != "chosen" {
+		t.Fatalf("expected only chosen in status: %+v, %v", status, err)
 	}
-	for _, pattern := range []string{".cache/\n!.cache/", "!.cache/\n.cache/", "{{ if false }}.cache/{{ end }}"} {
-		put(t, rules, ".betterleaks*.toml\n"+pattern+"\n")
-		if _, err := f.Run(request); err == nil || !strings.Contains(err.Error(), "external manifest") {
-			t.Fatalf("active archive for %q escaped preflight: %v", pattern, err)
+	result, err := f.Run(syncer.Request{Command: "sync", Apply: true})
+	if err != nil || len(result.Applied) != 1 || result.Applied[0] != "chosen" {
+		t.Fatalf("expected only chosen to be applied: %+v, %v", result, err)
+	}
+	expect(t, filepath.Join(f.dest, "chosen"), "safe")
+	for _, path := range []string{"ignored", ".config"} {
+		if _, err := os.Stat(filepath.Join(f.dest, path)); !os.IsNotExist(err) {
+			t.Errorf("ignored path %q was not left absent: %v", path, err)
 		}
-	}
-	if n := requests.Load(); n != 0 {
-		t.Fatalf("unexpected requests: %d", n)
 	}
 }

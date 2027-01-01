@@ -10,9 +10,15 @@ Install with Go 1.27.5 or later.
 go install github.com/mols3131d/chezmoi-sync@latest
 ```
 
+### Upgrading from a version with recovery
+
+This version removes automatic snapshots, write journals, and the `snapshot`, `restore`, and `recover` commands. It does not migrate existing recovery data.
+
+Before upgrading, use your installed version to resolve any unfinished writes with `recover` and restore any snapshot you still need. Keep the destination's `.chezmoi-sync` directory private and out of Git: snapshots can contain plaintext secrets.
+
 ## First sync
 
-Keep Git, chezmoi, and Betterleaks on your `PATH`. Use a trusted chezmoi source in file mode with hooks and Git automation disabled.
+Keep chezmoi on your `PATH` and use a trusted source. Sync uses your existing chezmoi settings, including hooks and Git automation if enabled.
 
 List pending changes, then preview a managed file, such as `.gitconfig`:
 
@@ -21,12 +27,10 @@ chezmoi-sync status -v
 chezmoi-sync sync --dry-run .gitconfig
 ```
 
-Sync previews by default. Before applying, close other programs writing to the files. On Linux, review files with special permission bits, user extended attributes, POSIX ACLs, or file capabilities manually. If the preview matches your intent, run:
+Sync previews by default. Before applying, stop other programs that write to the files and back up any home or source changes you want to keep. Sync does not create backups or undo earlier writes if a later write fails. On Linux, review files with special permission bits, user extended attributes, POSIX ACLs, or file capabilities manually. If the preview matches your intent, run:
 
 ```sh
 chezmoi-sync sync --apply .gitconfig
 ```
 
-Before writing, sync snapshots the full local managed inventory, even for a single file. Snapshots can contain plaintext secrets. Keep `.chezmoi-sync` private and out of Git.
-
-See the [command guide](skills/chezmoi-sync-help/SKILL.md) for options, snapshot restore, and interrupted writes.
+Run `chezmoi-sync --help` for commands and options. See the [sync guide](skills/chezmoi-sync-help/SKILL.md) for manual review and what to check if sync stops.
