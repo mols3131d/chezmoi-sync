@@ -32,6 +32,11 @@ func (c Client) SelectedStatus(destDir string, selected map[string]bool) (map[st
 		delete(creates, filepath.Clean(file.SourceAbsolute))
 	}
 	if len(creates) > 0 {
+		if err := c.excludeIgnoredCreates(destDir, creates); err != nil {
+			return nil, nil, err
+		}
+	}
+	if len(creates) > 0 {
 		return nil, nil, errors.New("incomplete managed list: unlisted create_ entries; select paths explicitly")
 	}
 

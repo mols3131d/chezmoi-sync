@@ -70,6 +70,42 @@ func (c Client) inspectSource(all bool) (map[string]bool, error) {
 	return creates, err
 }
 
+func (c Client) excludeIgnoredCreates(destDir string, creates map[string]bool) error {
+	raw, err := c.output("ignored", "--nul-path-separator")
+	if err != nil || len(raw) == 0 {
+		return err
+	}
+	data, ok := strings.CutSuffix(string(raw), "\x00")
+	if !ok {
+		return errors.New("unexpected path list from chezmoi ignored")
+	}
+	ignored := make(map[string]bool)
+	for path := range strings.SplitSeq(data, "\x00") {
+		if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
+			return errors.New("unexpected path from chezmoi ignored")
+		}
+		ignored[filepath.Clean(path)] = true
+	}
+	for source := range creates {
+		raw, err := c.output("target-path", "--", source)
+		if err != nil {
+			return err
+		}
+		target := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+		path, err := filepath.Rel(destDir, target)
+		if err != nil || !filepath.IsLocal(path) || strings.ContainsAny(target, "\r\n") {
+			return errors.New("unexpected path from chezmoi target-path")
+		}
+		for ; path != "."; path = filepath.Dir(path) {
+			if ignored[path] {
+				delete(creates, source)
+				break
+			}
+		}
+	}
+	return nil
+}
+
 func isExternalManifest(name string) bool {
 	switch strings.TrimSuffix(name, ".tmpl") {
 	case ".chezmoiexternals", ".chezmoiexternal.json", ".chezmoiexternal.jsonc",

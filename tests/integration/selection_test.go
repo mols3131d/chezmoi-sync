@@ -100,6 +100,8 @@ func TestRejectExternalManifestsBeforeDiscovery(t *testing.T) {
 
 func TestIncompleteCreateInventory(t *testing.T) {
 	f := setup(t)
+	put(t, filepath.Join(f.src, ".chezmoiignore"), "ignored\n")
+	put(t, filepath.Join(f.src, "create_ignored"), "ignored")
 	put(t, filepath.Join(f.src, "a"), "safe")
 	put(t, filepath.Join(f.src, "create_b"), "blocked")
 	put(t, filepath.Join(f.src, "z"), "after the blocked file")
@@ -118,5 +120,28 @@ func TestIncompleteCreateInventory(t *testing.T) {
 	expect(t, filepath.Join(f.dest, "a"), "safe")
 	if _, err := os.Stat(filepath.Join(f.dest, "z")); !os.IsNotExist(err) {
 		t.Fatalf("unselected file was changed: %v", err)
+	}
+}
+
+func TestIgnoredCreateInventory(t *testing.T) {
+	f := setup(t)
+	put(t, filepath.Join(f.src, ".chezmoiignore"), "ignored\n.config/\n")
+	put(t, filepath.Join(f.src, "create_ignored"), "ignored")
+	put(t, filepath.Join(f.src, "dot_config", "create_other.tmpl"), "ignored")
+	put(t, filepath.Join(f.src, "chosen"), "safe")
+
+	status, err := f.Run(syncer.Request{Command: "status"})
+	if err != nil || len(status.Changes) != 1 || status.Changes[0].Path != "chosen" {
+		t.Fatalf("expected only chosen in status: %+v, %v", status, err)
+	}
+	result, err := f.Run(syncer.Request{Command: "sync", Apply: true})
+	if err != nil || len(result.Applied) != 1 || result.Applied[0] != "chosen" {
+		t.Fatalf("expected only chosen to be applied: %+v, %v", result, err)
+	}
+	expect(t, filepath.Join(f.dest, "chosen"), "safe")
+	for _, path := range []string{"ignored", ".config"} {
+		if _, err := os.Stat(filepath.Join(f.dest, path)); !os.IsNotExist(err) {
+			t.Errorf("ignored path %q was not left absent: %v", path, err)
+		}
 	}
 }

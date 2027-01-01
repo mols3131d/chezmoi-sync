@@ -10,6 +10,12 @@ Install with Go 1.27.5 or later.
 go install github.com/mols3131d/chezmoi-sync@latest
 ```
 
+### Upgrading from a version with recovery
+
+This version removes automatic snapshots, write journals, and the `snapshot`, `restore`, and `recover` commands. It does not migrate existing recovery data.
+
+Before upgrading, use your installed version to resolve any unfinished writes with `recover` and restore any snapshot you still need. Keep the destination's `.chezmoi-sync` directory private and out of Git: snapshots can contain plaintext secrets.
+
 ## First sync
 
 Keep chezmoi on your `PATH` and use a trusted source. Sync uses your existing chezmoi settings, including hooks and Git automation if enabled.
